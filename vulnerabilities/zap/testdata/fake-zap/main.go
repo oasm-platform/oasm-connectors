@@ -88,7 +88,7 @@ func findReportPath(args []string) string {
 // fixtureReport mirrors a traditional-json report with two alerts: a high-risk
 // XSS with two instances and a low-risk missing-header alert.
 const fixtureReport = `{
-  "@version": "2.17.0",
+  "@version": "2.17.1",
   "@generated": "Sat, 19 Sep 2026 08:00:00",
   "created": "2026-09-19T08:00:00Z",
   "site": [
