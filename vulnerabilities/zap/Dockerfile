@@ -17,13 +17,13 @@ RUN cd vulnerabilities/zap && CGO_ENABLED=0 GOWORK=off go build -trimpath -o /ou
 # depends on what debian-security served at build time, not on anything in the
 # repo, so a cached copy would keep shipping the first build's packages long
 # after a fix is published.
-FROM zaproxy/zap-stable:2.17.0 AS runtime
+FROM zaproxy/zap-stable:2.17.1 AS runtime
 # The ZAP image already runs as the non-root `zap` user (uid 1000) and ships
 # /zap on PATH, so `zap.sh` resolves without extra setup. Package management
 # must happen as root (the base image's default USER is zap, and apt cannot
 # write its state otherwise) before dropping back to zap.
 USER root
-# ZAP 2.17.0 is the newest release, and its dated rebuilds lag debian-security
+# ZAP 2.17.1 is the newest release, and its dated rebuilds lag debian-security
 # (firefox-esr, apt and friends), so pending Debian 12 fixes are applied in
 # place rather than moving off the pinned ZAP. This is the one floating input in
 # the build: whatever debian-security has published as of build time. ZAP itself

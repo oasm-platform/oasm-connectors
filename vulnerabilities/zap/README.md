@@ -83,7 +83,7 @@ it onto `Vulnerability.affected_url`); the alert's scalar metadata rides along a
 - `proc_unix.go` / `proc_windows.go` — process-group kill so the JVM dies with `zap.sh`
 - `main.go` — wires `ZapAdapter` + SDK
 - `manifest.yaml` — source of truth for `manifest.json`
-- `Dockerfile` — `golang:1.26-alpine` builder → `zaproxy/zap-stable:2.17.0`, non-root `zap`
+- `Dockerfile` — `golang:1.26-alpine` builder → `zaproxy/zap-stable:2.17.1`, non-root `zap`
 
 ## Testing
 
@@ -114,10 +114,10 @@ generated `plan.yaml`, `report.json` and stderr on disk for debugging instead of
 ## Deployment
 
 ```bash
-docker build -t ghcr.io/oasm-platform/connector-zap:2.17.0 -f vulnerabilities/zap/Dockerfile .
+docker build -t ghcr.io/oasm-platform/connector-zap:2.17.1 -f vulnerabilities/zap/Dockerfile .
 docker run --rm -e WORKER_GRPC_ADDR=worker:50051 \
   -e OASM_CONFIG='{"scanMode":"baseline"}' \
-  ghcr.io/oasm-platform/connector-zap:2.17.0
+  ghcr.io/oasm-platform/connector-zap:2.17.1
 ```
 
 <!-- ponytail: license note — ZAP is Apache-2.0 and is redistributed inside this image; retain the
