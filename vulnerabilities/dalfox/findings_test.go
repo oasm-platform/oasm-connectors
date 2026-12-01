@@ -118,9 +118,36 @@ func TestNameSeparatesParametersAndPaths(t *testing.T) {
 	if toFinding(other, scanTarget, fixedNow).Name == toFinding(*line.Finding, scanTarget, fixedNow).Name {
 		t.Fatal("a different parameter must give a different name")
 	}
-	if toFinding(*line.Finding, "http://127.0.0.1:8081/other?q=a", fixedNow).Name ==
-		toFinding(*line.Finding, scanTarget, fixedNow).Name {
+	elsewhere := *line.Finding
+	elsewhere.Data = "http://127.0.0.1:8081/other?q=%3Csvg%3E"
+	if toFinding(elsewhere, scanTarget, fixedNow).Name == toFinding(*line.Finding, scanTarget, fixedNow).Name {
 		t.Fatal("a different path must give a different name")
+	}
+}
+
+// Dalfox also tests form actions it finds on the scanned page; the finding
+// is on the form's path (real dalfox 3.3.0 output).
+func TestNameUsesPathOfVulnerableRequest(t *testing.T) {
+	d := dalfoxFinding{
+		Type: "V", Param: "term", Location: "Query", InjectType: "inHTML",
+		Data: "http://127.0.0.1:8081/search/results?term=%3Csvg%20onload%3Dalert%281%29%20class%3Ddlx40ca48b5%3E",
+	}
+	f := toFinding(d, "http://127.0.0.1:8081/", fixedNow)
+	if f.Name != `Cross-Site Scripting in Query parameter "term" at /search/results` {
+		t.Fatalf("name = %q", f.Name)
+	}
+}
+
+// For a path parameter the payload is in the PoC URL's path (real dalfox
+// 3.3.0 output), so the scanned path is the stable identity.
+func TestNameKeepsTargetPathForPathParameters(t *testing.T) {
+	d := dalfoxFinding{
+		Type: "V", Param: "path_segment_1", Location: "Path", InjectType: "inHTML",
+		Data: "http://127.0.0.1:8081/p/%3Csvg%20onload=alert(1)%20class=dlxb024464f%3E",
+	}
+	f := toFinding(d, "http://127.0.0.1:8081/p/abc", fixedNow)
+	if f.Name != `Cross-Site Scripting in Path parameter "path_segment_1" at /p/abc` {
+		t.Fatalf("name = %q", f.Name)
 	}
 }
 

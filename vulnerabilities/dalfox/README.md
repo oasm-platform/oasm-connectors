@@ -115,7 +115,7 @@ Dalfox writes its JSONL report **when the scan ends** (`--stream-findings` only 
 | `Confidence` | `high` → 90, `low` → 50, none → 0 |
 | `Host`, `Ports` | from the scanned URL |
 
-The name is the finding's identity. Core deduplicates host findings on `md5(name + assetId + toolId)` and ignores `Finding.Fingerprint`, which this connector leaves empty. The name therefore holds the page path, parameter and location, and **never** the payload or PoC URL: dalfox embeds a random marker (`class=dlx…`) in every payload, so those change on every run. A library finding names only the library, so one outdated jQuery is one finding per host.
+The name is the finding's identity. Core deduplicates host findings on `md5(name + assetId + toolId)` and ignores `Finding.Fingerprint`, which this connector leaves empty. The name therefore holds the page path, parameter and location, and **never** the payload or PoC URL. The path is the vulnerable request's (dalfox also tests form actions found on the page, e.g. a finding on `/search/results` while scanning `/`), except for `Path` parameters, whose PoC path carries the payload, so the scanned path is used: dalfox embeds a random marker (`class=dlx…`) in every payload, so those change on every run. A library finding names only the library, so one outdated jQuery is one finding per host.
 
 `R` (unconfirmed reflection) findings are reported at `info`. Set `minConfidence: high` or `onlyPoc: [v]` to drop them.
 

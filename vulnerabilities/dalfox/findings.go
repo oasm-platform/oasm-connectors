@@ -101,10 +101,10 @@ func toFinding(d dalfoxFinding, target string, now time.Time) connector.Finding 
 }
 
 // findingName names an XSS finding by what and where: tier, parameter and its
-// location, and the scanned page's path ("… at /search"), so two pages of one
-// host with the same parameter stay two findings. A library finding is named
-// by the library alone: one outdated jQuery is one finding per host however
-// many pages load it.
+// location, and the vulnerable page's path ("… at /search"), so two pages of
+// one host with the same parameter stay two findings. A library finding is
+// named by the library alone: one outdated jQuery is one finding per host
+// however many pages load it.
 func findingName(d dalfoxFinding, target string) string {
 	where := ""
 	switch {
@@ -115,7 +115,7 @@ func findingName(d dalfoxFinding, target string) string {
 	case d.InjectType != "":
 		where = " (" + d.InjectType + ")"
 	}
-	where += " at " + pagePath(target)
+	where += " at " + pagePath(vulnerableURL(d, target))
 	switch d.Type {
 	case "V":
 		return "Cross-Site Scripting" + where
@@ -165,7 +165,19 @@ func description(d dalfoxFinding) string {
 // maxNamePath bounds the page path quoted in a finding name.
 const maxNamePath = 150
 
-// pagePath is the scanned URL's path ("/" when empty), without query or
+// vulnerableURL is the URL whose path identifies the finding. Dalfox also
+// tests form actions found on the scanned page, so the PoC URL (data) can be
+// on another path than the target. A path parameter is the exception: its
+// payload sits in the PoC URL's path, which changes every run, so the
+// scanned URL is used instead.
+func vulnerableURL(d dalfoxFinding, target string) string {
+	if isAbsoluteHTTP(d.Data) && !strings.EqualFold(d.Location, "path") {
+		return d.Data
+	}
+	return target
+}
+
+// pagePath is the URL's path ("/" when empty), without query or
 // fragment: query values differ between discovered URLs of one page.
 func pagePath(target string) string {
 	p := "/"
