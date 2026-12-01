@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-01T03:47:03.6117079Z",
+  "generatedAt": "2026-12-01T17:02:02.4185898Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -1956,8 +1956,8 @@
     {
       "name": "Trivy - Dependency \u0026 IaC Scanner",
       "slug": "trivy",
-      "version": "0.76.2",
-      "image": "ghcr.io/oasm-platform/connector-trivy:0.76.2",
+      "version": "0.77.0",
+      "image": "ghcr.io/oasm-platform/connector-trivy:0.77.0",
       "author": "oasm",
       "pricingTier": [
         "free"
