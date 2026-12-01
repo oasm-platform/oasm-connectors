@@ -1,0 +1,1 @@
+{"meta":{"dalfox_version":"3.3.0","dedup_mode":"exact","failed_requests":41,"findings_count":0,"incomplete":true,"scan_duration_ms":600123,"target_summary":[{"error_code":"SCAN_TIMEOUT","findings_count":0,"method":"GET","status":"incomplete","target":"http://127.0.0.1:8081/?q=a"}],"targets":["http://127.0.0.1:8081/?q=a"],"targets_deduplicated":0,"total_requests":120}}

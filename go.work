@@ -13,6 +13,7 @@ use (
 	./url_discovery/gau
 	./url_discovery/katana
 	./vulnerabilities/acunetix
+	./vulnerabilities/dalfox
 	./vulnerabilities/nessus
 	./vulnerabilities/nikto
 	./vulnerabilities/nuclei
