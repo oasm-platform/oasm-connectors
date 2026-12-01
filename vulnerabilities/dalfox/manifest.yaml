@@ -1,0 +1,278 @@
+name: Dalfox - XSS Scanner
+slug: dalfox
+version: 3.3.0
+image: ghcr.io/oasm-platform/connector-dalfox:3.3.0
+author: 'oasm'
+pricingTier: [free]
+homepage: 'https://dalfox.hahwul.com'
+repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
+supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
+shortDescription: 'Parameter analysis and XSS scanning (reflected, DOM, stored, blind)'
+description: 'Analyzes a URL''s parameters, mines hidden ones, and tests them for cross-site scripting with context-aware payloads: DOM verification on the parsed response, JavaScript AST source-to-sink analysis for DOM XSS, stored and blind XSS, and WAF fingerprinting with bypass. Optionally reports outdated, known-vulnerable JavaScript libraries.'
+capabilities:
+  - name: vulnerabilities
+    targetTypes: [domain, ip, cidr]
+    # Best on discovered URLs that carry parameters (katana, gau, arjun); on a
+    # bare web service dalfox discovers and mines parameters itself.
+    inputs: [url, web]
+    produces: [vulnerability]
+    inputsSchema:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: string
+          format: uri
+          title: Scan target
+          description: 'URL to test, ideally with query parameters (https://example.com/search?q=a). A bare host is prefixed with https://; port, path and query are preserved.'
+          examples: ['https://example.com/search?q=a']
+          ui:placeholder: 'https://example.com/search?q=a'
+      additionalProperties: false
+agentTool: true
+configSchema:
+  type: object
+  additionalProperties: false
+  properties:
+    method:
+      type: string
+      enum: [GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD]
+      title: HTTP method
+      description: 'HTTP method override (dalfox -X). Default: GET.'
+    data:
+      type: string
+      maxLength: 65536
+      title: Request body
+      description: 'Request body (dalfox -d), e.g. a=b&c=d. Its parameters are tested too.'
+      ui:placeholder: 'q=a&page=1'
+    headers:
+      type: array
+      maxItems: 50
+      items:
+        type: string
+        maxLength: 4096
+      title: Headers
+      description: 'Header lines in "Name: Value" form, sent on every request (dalfox -H). Credentials here enable dalfox session monitoring.'
+      ui:placeholder: 'Authorization: Bearer …'
+    cookies:
+      type: array
+      maxItems: 50
+      items:
+        type: string
+        maxLength: 4096
+      title: Cookies
+      description: 'Cookies sent on every request (dalfox --cookies), e.g. session=abc.'
+      ui:placeholder: 'session=abc'
+    params:
+      type: array
+      maxItems: 100
+      items:
+        type: string
+        maxLength: 256
+      title: Parameters
+      description: 'Only analyse these parameters (dalfox -p). Optional location suffix: name:query, body, json, multipart, cookie, header, graphql, xml, path, fragment.'
+      ui:placeholder: 'q:query'
+    ignoreParams:
+      type: array
+      maxItems: 100
+      items:
+        type: string
+        maxLength: 256
+      title: Ignored parameters
+      description: 'Parameter names to skip, exact match (dalfox --ignore-param), e.g. a CSRF token.'
+      ui:placeholder: 'csrf_token'
+    userAgent:
+      type: string
+      maxLength: 512
+      title: User agent
+      description: 'Custom User-Agent (dalfox --user-agent).'
+      ui:placeholder: 'Mozilla/5.0'
+    followRedirects:
+      type: boolean
+      title: Follow redirects
+      description: 'Follow 3xx responses (dalfox -F).'
+    insecure:
+      type: boolean
+      default: true
+      title: Skip TLS verification
+      description: 'Accept self-signed, expired or mismatched certificates (dalfox --insecure). On by default; turn off to enforce certificate validation.'
+    timeout:
+      type: integer
+      minimum: 1
+      maximum: 3600
+      default: 10
+      title: Request timeout (seconds)
+      description: 'Per-request timeout (dalfox --timeout). Does not bound the whole scan.'
+    scanTimeout:
+      type: integer
+      minimum: 0
+      maximum: 86400
+      title: Scan timeout (seconds)
+      description: 'Hard cap on the payload-injection stage (dalfox --scan-timeout). Parameter discovery and mining run before it and are not covered. 0 disables it.'
+    delay:
+      type: integer
+      minimum: 0
+      maximum: 60000
+      title: Delay (ms)
+      description: 'Delay between requests per worker, in milliseconds (dalfox --delay).'
+    rateLimit:
+      type: integer
+      minimum: 0
+      maximum: 100000
+      title: Rate limit
+      description: 'Global cap in requests per second shared by every worker (dalfox --rate-limit). 0 = unlimited.'
+    retries:
+      type: integer
+      minimum: 0
+      maximum: 10
+      title: Retries
+      description: 'Retry requests on 5xx and transient errors (dalfox --retries). HTTP 429 is always retried.'
+    workers:
+      type: integer
+      minimum: 1
+      maximum: 500
+      default: 50
+      title: Workers
+      description: 'Concurrent workers (dalfox --workers).'
+    encoders:
+      type: array
+      items:
+        type: string
+        enum: [none, url, 2url, 3url, 4url, html, htmlpad, base64, unicode, zwsp]
+      title: Encoders
+      description: 'Payload encoders (dalfox -e). Default: url, html.'
+    onlyPoc:
+      type: array
+      items:
+        type: string
+        enum: [v, r, a, i]
+      title: Result types
+      description: 'Only report these types (dalfox --only-poc): v = vulnerable (verified), r = reflected (unconfirmed), a = AST DOM-XSS flow, i = outdated library. Empty reports all.'
+    minConfidence:
+      type: string
+      enum: [low, high]
+      default: low
+      title: Minimum confidence
+      description: 'high drops every low-confidence finding, including all unconfirmed reflections (dalfox --min-confidence).'
+    maxFindings:
+      type: integer
+      minimum: 1
+      maximum: 10000
+      default: 1000
+      title: Max findings
+      description: 'Stop the scan once this many findings are reported (dalfox --limit, also enforced by the adapter).'
+    deepScan:
+      type: boolean
+      title: Deep scan
+      description: 'Keep testing a parameter after its first finding (dalfox --deep-scan). Much slower.'
+    skipDiscovery:
+      type: boolean
+      title: Skip discovery
+      description: 'Skip parameter discovery; test only the parameters in the URL (dalfox --skip-discovery).'
+    skipMining:
+      type: boolean
+      title: Skip parameter mining
+      description: 'Skip dictionary and DOM parameter mining (dalfox --skip-mining).'
+    skipAstAnalysis:
+      type: boolean
+      title: Skip DOM-XSS analysis
+      description: 'Skip the JavaScript AST source-to-sink pass (dalfox --skip-ast-analysis).'
+    analyzeExternalJs:
+      type: boolean
+      title: Analyze external scripts
+      description: 'Also fetch same-origin <script src> bundles for DOM-XSS analysis (dalfox --analyze-external-js).'
+    detectOutdatedLibs:
+      type: boolean
+      title: Detect outdated libraries
+      description: 'Also report known-vulnerable JavaScript libraries, CWE-1104 (dalfox --detect-outdated-libs). No extra requests.'
+    hpp:
+      type: boolean
+      title: HTTP parameter pollution
+      description: 'Duplicate query parameters to slip past string-matching WAF layers (dalfox --hpp).'
+    wafEvasion:
+      type: boolean
+      title: WAF evasion
+      description: 'Randomized request jitter and cooldown when blocked responses cluster (dalfox --waf-evasion). Slower.'
+    wafBypass:
+      type: string
+      enum: [auto, off]
+      title: WAF bypass
+      description: 'auto applies bypass mutations for a detected WAF; off only reports it (dalfox --waf-bypass).'
+    forceWaf:
+      type: string
+      enum: [cloudflare, aws, akamai, imperva, modsecurity, owasp-crs, sucuri, f5, barracuda, fortiweb, azure, cloudarmor, fastly, wordfence, citrix, wallarm, naxsi, safeline, ddos-guard, reblaze]
+      title: Force WAF
+      description: 'Treat the target as this WAF instead of detecting it (dalfox --force-waf).'
+    includeUrl:
+      type: array
+      maxItems: 20
+      items:
+        type: string
+        maxLength: 512
+      title: Include URL regex
+      description: 'Scan only URLs and form actions matching one of these regexes (dalfox --include-url).'
+      ui:placeholder: '/api/'
+    excludeUrl:
+      type: array
+      maxItems: 20
+      items:
+        type: string
+        maxLength: 512
+      title: Exclude URL regex
+      description: 'Skip URLs and form actions matching these regexes (dalfox --exclude-url), e.g. /logout so a logout form is never probed.'
+      ui:placeholder: '/logout'
+    outOfScope:
+      type: array
+      maxItems: 50
+      items:
+        type: string
+        maxLength: 256
+      title: Out-of-scope hosts
+      description: 'Never send requests to hosts matching these patterns (dalfox --out-of-scope). *.example.com matches the domain and every subdomain.'
+      ui:placeholder: '*.gov'
+    blindCallback:
+      type: string
+      format: uri
+      title: Blind XSS callback
+      description: 'Your callback URL for blind XSS payloads (dalfox -b). Hits arrive at your listener; dalfox does not record them as findings.'
+      ui:placeholder: 'https://you.xss.ht'
+    customPayloads:
+      type: array
+      maxItems: 500
+      items:
+        type: string
+        maxLength: 2048
+      title: Custom payloads
+      description: 'Extra payloads, one per entry, added to the built-in set (dalfox --custom-payload).'
+      ui:placeholder: '<svg onload=alert(1)>'
+    onlyCustomPayload:
+      type: boolean
+      title: Only custom payloads
+      description: 'Send only the custom payloads (dalfox --only-custom-payload). Requires custom payloads.'
+    remotePayloads:
+      type: array
+      items:
+        type: string
+        enum: [portswigger, payloadbox]
+      title: Remote payload lists
+      description: 'Download and add public payload lists at scan time (dalfox --remote-payloads).'
+    sxss:
+      type: boolean
+      title: Stored XSS mode
+      description: 'Inject, then check retrieval pages for stored payloads (dalfox --sxss). Pages found by form discovery are checked too.'
+    sxssUrls:
+      type: array
+      maxItems: 10
+      items:
+        type: string
+        format: uri
+        maxLength: 2048
+      title: Stored XSS check URLs
+      description: 'Pages where stored input is rendered (dalfox --sxss-url). Only used with stored XSS mode.'
+      ui:placeholder: 'https://example.com/comments'
+resourceDefaults:
+  cpu: 500m
+  memory: 512Mi
+  # Findings are written when the scan ends (dalfox renders JSONL at the end),
+  # so the ceiling must cover a full parameter sweep with mining; scanTimeout
+  # in the profile bounds the injection stage per target.
+  timeoutSeconds: 7200
