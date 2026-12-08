@@ -95,7 +95,7 @@ cd url_discovery/katana && go run .
 - `main.go` — wires `KatanaAdapter` + SDK (`sdk/connector`, `sdk/runtime`)
 - `katana.go` — `OASM_CONFIG` parsing + `buildKatanaArgs` argv assembly (`-duc` always first)
 - `manifest.yaml` — source of truth for `manifest.json` (capability `url_discovery`; image `ghcr.io/oasm-platform/connector-katana:1.9.0` is SDK+tool bundle, not upstream)
-- `Dockerfile` — `golang:1.27-alpine` builder (connector + `go install katana@v1.9.0` from source, `CGO_ENABLED=0`) → `alpine:3.24` non-root final stage with `HOME=/home/connector`. v1.9.0's own go.mod already pins dependencies past their published fixes (pgx/v5 5.9.2, past CVE-2026-33815/33816), so no throwaway module or `go get` override is needed.
+- `Dockerfile` — `golang:1.27-alpine` builder (connector + `go install katana@v1.9.0` from source, `CGO_ENABLED=0`) → `alpine:3.25` non-root final stage with `HOME=/home/connector`. v1.9.0's own go.mod already pins dependencies past their published fixes (pgx/v5 5.9.2, past CVE-2026-33815/33816), so no throwaway module or `go get` override is needed.
 - `testdata/fake-katana/` — test stub driven by `FAKE_MODE` (`default`, `empty`, `fail`, `partial-fail`, `runner-fail`, `hang`, `many`)
 
 ### Exit-code policy

@@ -20,7 +20,7 @@ RUN cd url_discovery/katana && CGO_ENABLED=0 GOWORK=off go build -trimpath -o /o
 # through a throwaway module and `go get` the fixed version: `go install
 # pkg@version` ignores the main module, so it cannot move a transitive pin.
 RUN GOWORK=off CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/projectdiscovery/katana/cmd/katana@v1.9.0
-FROM alpine:3.24 AS runtime
+FROM alpine:3.25 AS runtime
 # Named `runtime` so CI rebuilds this stage uncached (`no-cache-filters` in
 # scan-and-push.yml): `apk upgrade` pulls alpine fixes published after the
 # base tag, and a cached layer would keep shipping the first build's set.
