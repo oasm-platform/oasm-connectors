@@ -11,7 +11,7 @@ RUN cd sca/trivy && CGO_ENABLED=0 GOWORK=off go build -trimpath -o /out/connecto
 # Final stage is the official trivy image, pinned by tag and digest (Trivy
 # release tags have been hijacked before): it ships the trivy binary and the
 # git client sdk/gitrepo clones with.
-FROM aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb AS runtime
+FROM aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 AS runtime
 # The base image runs as root; package management happens first, then the
 # connector drops to an unprivileged user. Upgrading picks up alpine security
 # fixes released after the upstream tag (scan-and-push fails on unpatched
