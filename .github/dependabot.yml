@@ -53,13 +53,8 @@ updates:
   # Base and builder image tags. Upstream tool images (zap-stable, wpscan,
   # gitleaks, trivy, nikto) are pinned deliberately and each Dockerfile notes
   # what else has to move with the tag — read that note before merging.
-  #
-  # nmap comes from the alpine package set, so for /ports_scanner/nmap the
-  # alpine tag *is* the nmap version: an alpine bump must also move version and
-  # image in ports_scanner/nmap/manifest.yaml and the Dockerfile's nmap note.
   - package-ecosystem: docker
     directories:
-      - /ports_scanner/nmap
       - /ports_scanner/rustscan
       - /sca/trivy
       - /secrets/gitleaks
@@ -83,6 +78,24 @@ updates:
       docker-images:
         patterns: ["*"]
         group-by: dependency-name
+
+  # nmap comes from the alpine package set, so the alpine tag *is* the nmap
+  # version, and a grouped alpine bump (#50) moved the image to alpine 3.25 and
+  # nmap 7.992 while manifest.yaml still published 7.99. 7.992 breaks the NSE
+  # version scripts -sV runs (nmap/nmap#3557, fixed in 7.993), so alpine stays
+  # on 3.24 here until an alpine branch packages nmap >= 7.993. Then bump the
+  # tag together with version/image in ports_scanner/nmap/manifest.yaml, drop
+  # the ignore and fold this directory back into the block above.
+  - package-ecosystem: docker
+    directory: /ports_scanner/nmap
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "chore(images)"
+    ignore:
+      - dependency-name: alpine
+        versions: [">=3.25"]
 
   # scan-and-push.yml pins actions to commit SHAs with a `# vX.Y.Z` comment;
   # Dependabot updates both. The other workflows use major tags.
