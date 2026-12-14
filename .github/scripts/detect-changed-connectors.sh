@@ -54,6 +54,11 @@ Usage: detect-changed-connectors.sh [options]
                      "no baseline", which selects every connector
   --head REV         revision under test (default: HEAD)
   --force-all        select every connector regardless of the diff
+  --smoke-connector DIR
+                     when a shared input (sdk/, .dockerignore) changed, build and
+                     test only DIR instead of every connector that uses it.
+                     Connectors with their own changes are still built.
+                     Ignored on --force-all or when there is no baseline.
   --tag-override TAG publish TAG instead of each connector's version
   -h, --help         this text
 EOF
@@ -70,6 +75,7 @@ BASE=""
 HEAD="HEAD"
 FORCE_ALL=0
 TAG_OVERRIDE=""
+SMOKE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -91,6 +97,11 @@ while [ $# -gt 0 ]; do
     --force-all)
       FORCE_ALL=1
       shift
+      ;;
+    --smoke-connector)
+      [ $# -ge 2 ] || die "--smoke-connector needs a value"
+      SMOKE="$2"
+      shift 2
       ;;
     --tag-override)
       [ $# -ge 2 ] || die "--tag-override needs a value"
@@ -236,6 +247,18 @@ done
 declare -A build=() # connector dir -> 1
 declare -A test=()  # go module dir -> 1
 build_all=0
+shared_hit=0
+
+# Smoke mode only applies to a diff-scoped run; a forced or baseline-less run
+# still means "everything".
+if [ -n "$SMOKE" ]; then
+  smoke_ok=0
+  for d in "${CONNECTORS[@]}"; do [ "$d" = "$SMOKE" ] && smoke_ok=1; done
+  if [ "$smoke_ok" = 0 ]; then
+    log "smoke connector '$SMOKE' is not a buildable connector: ignoring --smoke-connector"
+    SMOKE=""
+  fi
+fi
 changed=""
 
 if [ "$FORCE_ALL" = 1 ]; then
@@ -265,7 +288,11 @@ if [ "$build_all" = 0 ]; then
     if [ "$f" = ".dockerignore" ]; then
       # Filters every build context, so every image is affected even though no
       # Dockerfile names it.
-      build_all=1
+      if [ -n "$SMOKE" ]; then
+        shared_hit=1
+      else
+        build_all=1
+      fi
       log "shared: $f filters every build context"
     fi
 
@@ -277,15 +304,21 @@ if [ "$build_all" = 0 ]; then
       top="$(first_segment "$f")"
       hits="${COPIES[$top]:-}"
       if [ -n "$hits" ]; then
-        n=0
-        for c in $hits; do
-          build["$c"]=1
-          n=$((n + 1))
-          log "$f -> rebuild $c (shared input $top)"
-        done
-        if [ "$n" -eq "${#CONNECTORS[@]}" ] && [ "$n" -gt 0 ]; then
-          build_all=1
-          log "shared: $f is copied by every connector"
+        if [ -n "$SMOKE" ]; then
+          # Smoke mode: a shared input proves itself on one representative.
+          shared_hit=1
+          log "$f -> shared input $top (smoke build only)"
+        else
+          n=0
+          for c in $hits; do
+            build["$c"]=1
+            n=$((n + 1))
+            log "$f -> rebuild $c (shared input $top)"
+          done
+          if [ "$n" -eq "${#CONNECTORS[@]}" ] && [ "$n" -gt 0 ]; then
+            build_all=1
+            log "shared: $f is copied by every connector"
+          fi
         fi
       else
         log "$f -> no image impact"
@@ -309,6 +342,12 @@ if [ "$build_all" = 0 ]; then
   done <<EOF
 $changed
 EOF
+fi
+
+if [ "$shared_hit" = 1 ]; then
+  build["$SMOKE"]=1
+  test["$SMOKE"]=1
+  log "smoke: shared input changed, building only $SMOKE"
 fi
 
 if [ "$build_all" = 1 ]; then

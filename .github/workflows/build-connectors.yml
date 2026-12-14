@@ -108,6 +108,10 @@ jobs:
             # An empty base is the script's "no baseline" case, which selects
             # everything — the safe direction for a gate.
             args+=(--base "$BASE")
+            # A shared input (sdk/, .dockerignore) would rebuild every image.
+            # On a PR one small representative proves the change builds; the
+            # push to main and the weekly run cover the rest.
+            args+=(--smoke-connector sca/trivy)
           fi
           if [ -n "$IMAGE_TAG" ]; then
             args+=(--tag-override "$IMAGE_TAG")
