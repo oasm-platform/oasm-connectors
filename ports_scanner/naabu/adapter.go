@@ -1,0 +1,154 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/dnsforward"
+)
+
+// hardTimeout bounds the run; the manifest's timeoutSeconds (1800s) sits above
+// it so the adapter reports a clean error before the container dies.
+const hardTimeout = 25 * time.Minute
+
+// forwarderListen is where the DNS forwarder binds (dnsforward's default). A
+// var so tests can bind a free port: 5353 is often taken by mDNS on dev hosts.
+var forwarderListen = "127.0.0.1:5353"
+
+// Adapter scans one host with naabu.
+type Adapter struct{}
+
+func (Adapter) Validate(ctx context.Context, inputs map[string]any) error {
+	if _, err := connector.SingleHost(inputs); err != nil {
+		return err
+	}
+	cfg, err := connector.LoadConfig[naabuConfig](ctx)
+	if err != nil {
+		return err
+	}
+	return cfg.validate()
+}
+
+// Execute runs naabu and emits one Finding per open port. No open port is a
+// clean, empty run. Containers on the internal network have no DNS of their
+// own, so naabu queries a local forwarder that relays through the worker proxy.
+func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- connector.Finding) error {
+	target, err := connector.SingleHost(inputs)
+	if err != nil {
+		return err
+	}
+	cfg, err := connector.LoadConfig[naabuConfig](ctx)
+	if err != nil {
+		return err
+	}
+	if err := cfg.validate(); err != nil {
+		return err
+	}
+
+	procCtx, cancel := context.WithTimeout(ctx, hardTimeout)
+	defer cancel()
+
+	resolver, err := dnsforward.Start(procCtx, dnsforward.Config{Listen: forwarderListen})
+	if err != nil {
+		return fmt.Errorf("retryable: naabu: start dns forwarder: %w", err)
+	}
+
+	cmd := exec.CommandContext(procCtx, envOr("NAABU_BIN", "naabu"), buildArgs(target, resolver, cfg, os.Getenv("ALL_PROXY"))...)
+	cmd.WaitDelay = 2 * time.Second // a grandchild holding stdout must not block Wait
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("naabu: stdout pipe: %w", err)
+	}
+	stderr := connector.NewTailWriter(2048)
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("naabu: start: %w", err)
+	}
+
+	var unreadable string
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	var emitErr error
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var l naabuLine
+		if err := json.Unmarshal([]byte(line), &l); err != nil || l.Port <= 0 {
+			if unreadable == "" {
+				unreadable = line
+			}
+			continue
+		}
+		select {
+		case <-procCtx.Done():
+			emitErr = procCtx.Err()
+		case out <- openPortFinding(target, l):
+		}
+		if emitErr != nil {
+			break
+		}
+	}
+	scanErr := sc.Err()
+	if emitErr != nil || scanErr != nil {
+		_ = cmd.Process.Kill()
+	}
+	waitErr := cmd.Wait()
+
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if procCtx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("naabu: timed out after %s", hardTimeout)
+	}
+	if scanErr != nil {
+		return fmt.Errorf("retryable: naabu: reading output: %v", scanErr)
+	}
+	if waitErr != nil {
+		tail := stderr.String()
+		if strings.Contains(strings.ToLower(tail), benignNoTarget) {
+			return nil
+		}
+		return exitError(target, waitErr, tail)
+	}
+	if unreadable != "" {
+		return fmt.Errorf("retryable: naabu: unreadable output line %q", truncate(unreadable, 200))
+	}
+	return nil
+}
+
+func exitError(target string, err error, tail string) error {
+	code := -1
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		code = exitErr.ExitCode()
+	}
+	msg := fmt.Sprintf("naabu: exited %d for %s", code, target)
+	if tail != "" {
+		msg += ": " + tail
+	}
+	return fmt.Errorf("retryable: %s", msg)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}

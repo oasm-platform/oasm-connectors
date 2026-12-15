@@ -1,0 +1,49 @@
+name: naabu - Port Scanner
+slug: naabu
+version: 2.6.1
+image: ghcr.io/oasm-platform/connector-naabu:2.6.1
+author: 'oasm'
+pricingTier: [free]
+homepage: 'https://github.com/projectdiscovery/naabu'
+repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
+supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
+shortDescription: 'Fast TCP port discovery with naabu'
+description: 'Scans a single host with naabu (ProjectDiscovery) using TCP connect probes routed through the platform egress proxy, and streams one finding per open port. Scans the top 100 ports by default; choose the top 1000, all ports, or an explicit port list.'
+capabilities:
+  - name: ports_scanner
+    targetTypes: [domain, ip, cidr]
+    inputs: [host]
+    produces: [service]
+    inputsSchema:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: string
+          format: uri
+          title: Target host
+          description: 'Host to scan: a hostname, an IPv4 literal, or a bracketed IPv6 literal. Scheme and path are stripped; CIDR ranges, lists and wildcards are rejected.'
+          examples: [example.com, 203.0.113.10]
+          ui:placeholder: 'example.com'
+      additionalProperties: false
+agentTool: true
+preinstalled: true
+configSchema:
+  type: object
+  additionalProperties: false
+  properties:
+    topPorts:
+      type: string
+      enum: ['100', '1000', full]
+      default: '100'
+      title: Top ports
+      description: 'Scan naabu''s list of the 100 or 1000 most common ports, or every port (full). Ignored when ports is set.'
+    ports:
+      type: string
+      title: Ports
+      description: 'Port specification handed to naabu -p, e.g. "22,80,443" or "1-1024". Digits, commas and hyphens only. When set it replaces topPorts.'
+      ui:placeholder: '22,80,443,8000-8100'
+resourceDefaults:
+  cpu: 500m
+  memory: 512Mi
+  timeoutSeconds: 1800

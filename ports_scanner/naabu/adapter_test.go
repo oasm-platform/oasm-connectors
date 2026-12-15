@@ -1,0 +1,257 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+)
+
+var (
+	fakeBin     string
+	fakeDir     string
+	fakeBinOnce sync.Once
+)
+
+// TestMain removes the compiled fake once every test has run.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if fakeDir != "" {
+		_ = os.RemoveAll(fakeDir)
+	}
+	os.Exit(code)
+}
+
+// buildFake compiles the fake naabu once per test run (os.MkdirTemp, not
+// t.TempDir, so the binary outlives the first test) and points the adapter at it.
+func buildFake(t *testing.T) {
+	t.Helper()
+	fakeBinOnce.Do(func() {
+		var err error
+		fakeDir, err = os.MkdirTemp("", "fake-naabu-*")
+		if err != nil {
+			t.Fatalf("create temp dir: %v", err)
+		}
+		fakeBin = filepath.Join(fakeDir, "fake-naabu")
+		if out, err := exec.Command("go", "build", "-o", fakeBin, "./testdata/fake-naabu").CombinedOutput(); err != nil {
+			t.Fatalf("build fake-naabu: %v\n%s", err, out)
+		}
+	})
+	t.Setenv("NAABU_BIN", fakeBin)
+}
+
+func runCtx(t *testing.T, ctx context.Context, mode string) ([]connector.Finding, error) {
+	t.Helper()
+	buildFake(t)
+	forwarderListen = "127.0.0.1:0"
+	t.Cleanup(func() { forwarderListen = "127.0.0.1:5353" })
+	t.Setenv("FAKE_MODE", mode)
+	out := make(chan connector.Finding, 64)
+	err := Adapter{}.Execute(ctx, map[string]any{"target": "example.com"}, out)
+	close(out)
+	var fs []connector.Finding
+	for f := range out {
+		fs = append(fs, f)
+	}
+	return fs, err
+}
+
+func run(t *testing.T, mode string) ([]connector.Finding, error) {
+	t.Helper()
+	return runCtx(t, context.Background(), mode)
+}
+
+func readArgs(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a []string
+	if err := json.Unmarshal(raw, &a); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// argsOf runs the adapter against the fake and returns the argv it was given.
+func argsOf(t *testing.T) []string {
+	t.Helper()
+	argsFile := filepath.Join(t.TempDir(), "args.json")
+	t.Setenv("FAKE_NAABU_ARGS_FILE", argsFile)
+	if _, err := run(t, "default"); err != nil {
+		t.Fatal(err)
+	}
+	return readArgs(t, argsFile)
+}
+
+func flagValue(args []string, flag string) (string, bool) {
+	i := slices.Index(args, flag)
+	if i < 0 || i+1 >= len(args) {
+		return "", false
+	}
+	return args[i+1], true
+}
+
+func TestExecute_FindingPerOpenPort(t *testing.T) {
+	fs, err := run(t, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 2 {
+		t.Fatalf("want 2 findings, got %d", len(fs))
+	}
+	f := fs[0]
+	if err := f.Validate(); err != nil {
+		t.Fatalf("invalid finding: %v", err)
+	}
+	if f.Name != "open tcp/443" || f.Severity != "info" || f.Host != "example.com" || f.IP != "93.184.216.34" || f.MatchedAt != "example.com:443" {
+		t.Errorf("finding = %+v", f)
+	}
+	// The worker splits Ports entries on "/" into proto, number (findingTCPPorts).
+	if !slices.Equal(f.Ports, []string{"tcp/443"}) || !slices.Equal(fs[1].Ports, []string{"tcp/80"}) {
+		t.Errorf("ports = %v, %v", f.Ports, fs[1].Ports)
+	}
+	proto, num, ok := strings.Cut(f.Ports[0], "/")
+	if _, err := strconv.Atoi(num); !ok || proto != "tcp" || err != nil {
+		t.Errorf("port %q not parseable as proto/number", f.Ports[0])
+	}
+}
+
+func TestExecute_NoOpenPortIsSuccess(t *testing.T) {
+	fs, err := run(t, "empty")
+	if err != nil || len(fs) != 0 {
+		t.Fatalf("want 0 findings and nil error, got %d, %v", len(fs), err)
+	}
+}
+
+// naabu exits non-zero when the host has no address; the core treated that as
+// "nothing to scan", not a failure.
+func TestExecute_UnresolvableHostIsEmptyResult(t *testing.T) {
+	fs, err := run(t, "unresolvable")
+	if err != nil || len(fs) != 0 {
+		t.Fatalf("want 0 findings and nil error, got %d, %v", len(fs), err)
+	}
+}
+
+func TestExecute_ArgvConnectScanJSONAndForwarder(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	got := argsOf(t)
+	for _, want := range [][2]string{{"-host", "example.com"}, {"-s", "c"}, {"-top-ports", "100"}} {
+		if v, ok := flagValue(got, want[0]); !ok || v != want[1] {
+			t.Errorf("%s = %q, argv %v", want[0], v, got)
+		}
+	}
+	if !slices.Contains(got, "-json") || !slices.Contains(got, "-silent") {
+		t.Errorf("-json and -silent required: %v", got)
+	}
+	// The resolver is the bound forwarder (port 0 here, 5353 in production).
+	if v, ok := flagValue(got, "-r"); !ok || !strings.HasPrefix(v, "127.0.0.1:") {
+		t.Errorf("-r = %q", v)
+	}
+	if slices.Contains(got, "-p") || slices.Contains(got, "-proxy") || slices.Contains(got, "-proxy-auth") {
+		t.Errorf("unexpected flags: %v", got)
+	}
+}
+
+func TestExecute_ProxySplitFromAllProxy(t *testing.T) {
+	t.Setenv("ALL_PROXY", "socks5h://oasm:tok%2Bsecret@worker-1:26277")
+	got := argsOf(t)
+	if v, _ := flagValue(got, "-proxy"); v != "worker-1:26277" {
+		t.Errorf("-proxy = %q, argv %v", v, got)
+	}
+	if v, _ := flagValue(got, "-proxy-auth"); v != "oasm:tok+secret" {
+		t.Errorf("-proxy-auth = %q, argv %v", v, got)
+	}
+}
+
+func TestExecute_PortsReplaceTopPorts(t *testing.T) {
+	t.Setenv("OASM_CONFIG", `{"ports":"22,80,8000-8100","topPorts":"1000"}`)
+	got := argsOf(t)
+	if v, _ := flagValue(got, "-p"); v != "22,80,8000-8100" {
+		t.Errorf("-p = %q, argv %v", v, got)
+	}
+	if slices.Contains(got, "-top-ports") {
+		t.Errorf("-top-ports must be omitted when ports is set: %v", got)
+	}
+}
+
+func TestExecute_TopPortsFromConfig(t *testing.T) {
+	t.Setenv("OASM_CONFIG", `{"topPorts":"full"}`)
+	if v, _ := flagValue(argsOf(t), "-top-ports"); v != "full" {
+		t.Errorf("-top-ports = %q", v)
+	}
+}
+
+func TestExecute_ToolFailureIsRetryable(t *testing.T) {
+	_, err := run(t, "fail")
+	if err == nil || !strings.Contains(err.Error(), "retryable:") || !strings.Contains(err.Error(), "naabu: boom") || !strings.Contains(err.Error(), "exited 2") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestExecute_GarbageOutputIsError(t *testing.T) {
+	fs, err := run(t, "garbage")
+	if err == nil || !strings.Contains(err.Error(), "unreadable output line") || len(fs) != 0 {
+		t.Fatalf("want unreadable-line error and no findings, got %d, %v", len(fs), err)
+	}
+}
+
+func TestExecute_CancelKillsHungNaabu(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := runCtx(t, ctx, "hang")
+		done <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || ctx.Err() == nil {
+			t.Fatalf("want cancellation error, got %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("Execute did not return after cancel")
+	}
+}
+
+func TestValidate(t *testing.T) {
+	for _, v := range []string{"example.com", "203.0.113.10", "https://example.com"} {
+		if err := (Adapter{}).Validate(context.Background(), map[string]any{"target": v}); err != nil {
+			t.Errorf("%q rejected: %v", v, err)
+		}
+	}
+	for _, v := range []string{"", "10.0.0.0/24", "*.example.com", "a.com,b.com"} {
+		if err := (Adapter{}).Validate(context.Background(), map[string]any{"target": v}); err == nil {
+			t.Errorf("%q must be rejected", v)
+		}
+	}
+}
+
+func TestValidate_Config(t *testing.T) {
+	in := map[string]any{"target": "example.com"}
+	for cfg, ok := range map[string]bool{
+		`{}`:                          true,
+		`{"topPorts":"1000"}`:         true,
+		`{"ports":"22,80,1-1024"}`:    true,
+		`{"topPorts":"50"}`:           false,
+		`{"ports":"80;rm -rf"}`:       false,
+		`{"ports":"-iL /etc/passwd"}`: false,
+	} {
+		t.Setenv("OASM_CONFIG", cfg)
+		err := (Adapter{}).Validate(context.Background(), in)
+		if (err == nil) != ok {
+			t.Errorf("config %s: err = %v, want ok=%v", cfg, err, ok)
+		}
+	}
+}

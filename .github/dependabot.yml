@@ -19,6 +19,7 @@ updates:
     directories:
       - /sdk
       - /http_probe/httpx
+      - /ports_scanner/naabu
       - /ports_scanner/nmap
       - /ports_scanner/rustscan
       - /sca/trivy
@@ -58,6 +59,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /http_probe/httpx
+      - /ports_scanner/naabu
       - /ports_scanner/rustscan
       - /sca/trivy
       - /secrets/gitleaks
