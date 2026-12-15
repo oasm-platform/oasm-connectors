@@ -1,0 +1,34 @@
+name: Subfinder - Subdomain Discovery
+slug: subfinder
+version: 2.14.0
+image: ghcr.io/oasm-platform/connector-subfinder:2.14.0
+author: 'oasm'
+pricingTier: [free]
+homepage: 'https://github.com/projectdiscovery/subfinder'
+repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
+supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
+shortDescription: 'Passive subdomain discovery with DNS resolution'
+description: 'Enumerates subdomains of a domain with Subfinder (ProjectDiscovery) from passive sources, then resolves every name, the domain itself included, with dnsx. Streams one finding per resolved name carrying its A, AAAA, CNAME, MX, NS, SOA and TXT records.'
+capabilities:
+  - name: subdomains
+    targetTypes: [domain]
+    inputs: [target]
+    produces: [host]
+    inputsSchema:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: string
+          format: uri
+          title: Target domain
+          description: 'Domain to enumerate subdomains for. Scheme and path are stripped to the host.'
+          examples: [example.com]
+          ui:placeholder: 'example.com'
+      additionalProperties: false
+agentTool: true
+preinstalled: true
+resourceDefaults:
+  cpu: 500m
+  memory: 512Mi
+  timeoutSeconds: 1800
