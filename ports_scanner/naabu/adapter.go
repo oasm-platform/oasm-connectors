@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -116,7 +118,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	if waitErr != nil {
 		tail := stderr.String()
 		if strings.Contains(strings.ToLower(tail), benignNoTarget) {
-			return nil
+			return noTargetOutcome(procCtx, target, resolver)
 		}
 		return exitError(target, waitErr, tail)
 	}
@@ -151,4 +153,30 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// noTargetOutcome decides what naabu's "no valid targets" failure means. The
+// same message is printed when the resolver is unreachable, so it is benign
+// only when the hostname really does not exist: the target is looked up once
+// through the same forwarder and only an authoritative not-found counts.
+// An IP literal never gets here legitimately (there is nothing to resolve), so
+// it is an error rather than a silent empty result.
+func noTargetOutcome(ctx context.Context, target, forwarder string) error {
+	if _, err := netip.ParseAddr(strings.Trim(target, "[]")); err == nil {
+		return fmt.Errorf("naabu: no valid scan target for %s", target)
+	}
+	r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, forwarder)
+	}}
+	lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := r.LookupHost(lookupCtx, target)
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		return nil
+	}
+	if err == nil {
+		return fmt.Errorf("retryable: naabu: %s resolves but naabu found no valid target", target)
+	}
+	return fmt.Errorf("retryable: naabu: DNS resolution unavailable for %s: %v", target, err)
 }

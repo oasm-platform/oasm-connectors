@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -37,19 +38,12 @@ func (c *naabuConfig) validate() error {
 	return fmt.Errorf("invalid topPorts %q (want 100, 1000 or full)", c.TopPorts)
 }
 
-// validPortSpec accepts only digits, commas and hyphens, so a hostile spec
-// cannot smuggle a flag into the naabu command line.
-func validPortSpec(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if (r < '0' || r > '9') && r != ',' && r != '-' {
-			return false
-		}
-	}
-	return true
-}
+// portSpec is a comma list of ports or hyphen ranges. Stricter than nmap's
+// digits/commas/hyphens check (which would let "1--2" or ",80" through), and it
+// keeps a hostile spec from smuggling a flag into the naabu command line.
+var portSpec = regexp.MustCompile(`^\d+(-\d+)?(,\d+(-\d+)?)*$`)
+
+func validPortSpec(s string) bool { return portSpec.MatchString(s) }
 
 // buildArgs is the naabu command line: CONNECT scan (the container has no raw
 // sockets), JSON lines out, DNS through the local forwarder, and the worker's

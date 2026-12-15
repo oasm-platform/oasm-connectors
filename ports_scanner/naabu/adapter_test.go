@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,12 +137,65 @@ func TestExecute_NoOpenPortIsSuccess(t *testing.T) {
 	}
 }
 
+// fakeDNS is a DNS-over-TCP upstream (what the forwarder speaks) answering
+// every query with rcode.
+func fakeDNS(t *testing.T, rcode byte) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				var l [2]byte
+				if _, err := io.ReadFull(c, l[:]); err != nil {
+					return
+				}
+				q := make([]byte, binary.BigEndian.Uint16(l[:]))
+				if _, err := io.ReadFull(c, q); err != nil || len(q) < 12 {
+					return
+				}
+				q[2], q[3] = 0x81, 0x80|rcode // QR, RD, RA + rcode
+				binary.BigEndian.PutUint16(l[:], uint16(len(q)))
+				_, _ = c.Write(append(l[:], q...))
+			}()
+		}
+	}()
+	return ln.Addr().String()
+}
+
 // naabu exits non-zero when the host has no address; the core treated that as
-// "nothing to scan", not a failure.
+// "nothing to scan" -- but only when the name really does not exist.
 func TestExecute_UnresolvableHostIsEmptyResult(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	t.Setenv("OASM_DNS_RESOLVERS", fakeDNS(t, 3)) // NXDOMAIN
 	fs, err := run(t, "unresolvable")
 	if err != nil || len(fs) != 0 {
 		t.Fatalf("want 0 findings and nil error, got %d, %v", len(fs), err)
+	}
+}
+
+// The same naabu message is printed when DNS is down; that must not look like
+// a host without open ports.
+func TestExecute_DNSOutageIsError(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := ln.Addr().String()
+	_ = ln.Close() // nothing listens: the forwarder answers SERVFAIL
+	t.Setenv("OASM_DNS_RESOLVERS", dead)
+	fs, err := run(t, "unresolvable")
+	if err == nil || !strings.Contains(err.Error(), "retryable:") || !strings.Contains(err.Error(), "DNS resolution unavailable") || len(fs) != 0 {
+		t.Fatalf("want retryable DNS error, got %d, %v", len(fs), err)
 	}
 }
 
@@ -252,6 +308,14 @@ func TestValidate_Config(t *testing.T) {
 		err := (Adapter{}).Validate(context.Background(), in)
 		if (err == nil) != ok {
 			t.Errorf("config %s: err = %v, want ok=%v", cfg, err, ok)
+		}
+	}
+}
+
+func TestNoTargetOutcome_IPLiteralIsError(t *testing.T) {
+	for _, tgt := range []string{"203.0.113.10", "[2001:db8::1]"} {
+		if err := noTargetOutcome(context.Background(), tgt, "127.0.0.1:1"); err == nil {
+			t.Errorf("%s: want error", tgt)
 		}
 	}
 }
