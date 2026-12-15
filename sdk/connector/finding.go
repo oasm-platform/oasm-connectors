@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -59,6 +60,11 @@ type Finding struct {
 	// findings of the same rule in one repository stay distinct. Leave empty
 	// for host findings: the platform then keys on the finding name.
 	Fingerprint string
+
+	// Data is the category-specific structured result as a JSON document, or
+	// empty. Shapes per category are documented on Finding.data in
+	// sdk/proto/connector.proto.
+	Data string
 }
 
 // Validate returns an error when the finding cannot be transported: a name is
@@ -69,6 +75,9 @@ func (f Finding) Validate() error {
 	}
 	if !validSeverity(f.Severity) {
 		return fmt.Errorf("severity %q not in enum [info low medium high critical]", f.Severity)
+	}
+	if f.Data != "" && !json.Valid([]byte(f.Data)) {
+		return fmt.Errorf("data is not valid JSON")
 	}
 	return nil
 }

@@ -331,7 +331,14 @@ type Finding struct {
 	// Stable identity of the finding within its asset, chosen by the
 	// connector (e.g. rule + file + line). The platform dedupes on it, so many
 	// findings of one rule in one repository stay distinct.
-	Fingerprint   string `protobuf:"bytes,33,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	Fingerprint string `protobuf:"bytes,33,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	// Category-specific structured result as a JSON document (empty = none).
+	// The shape depends on the connector's category:
+	//
+	//	subdomains:  {"value": "<subdomain>", "dnsRecords": {"A": ["..."], ...}}
+	//	             (dnsRecords maps a record type to its values)
+	//	http_probe:  one httpx `-json` result object, verbatim.
+	Data          string `protobuf:"bytes,34,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -593,6 +600,13 @@ func (x *Finding) GetFixedVersion() string {
 func (x *Finding) GetFingerprint() string {
 	if x != nil {
 		return x.Fingerprint
+	}
+	return ""
+}
+
+func (x *Finding) GetData() string {
+	if x != nil {
+		return x.Data
 	}
 	return ""
 }
@@ -945,7 +959,7 @@ const file_connector_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"+\n" +
 	"\x06Cancel\x12!\n" +
-	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\"\x98\b\n" +
+	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\"\xac\b\n" +
 	"\aFinding\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bseverity\x18\x02 \x01(\tR\bseverity\x12\x12\n" +
@@ -988,7 +1002,8 @@ const file_connector_proto_rawDesc = "" +
 	"\fpackage_name\x18\x1e \x01(\tR\vpackageName\x12+\n" +
 	"\x11installed_version\x18\x1f \x01(\tR\x10installedVersion\x12#\n" +
 	"\rfixed_version\x18  \x01(\tR\ffixedVersion\x12 \n" +
-	"\vfingerprint\x18! \x01(\tR\vfingerprint\"\x8a\x01\n" +
+	"\vfingerprint\x18! \x01(\tR\vfingerprint\x12\x12\n" +
+	"\x04data\x18\" \x01(\tR\x04data\"\x8a\x01\n" +
 	"\x06Result\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x12\x19\n" +
