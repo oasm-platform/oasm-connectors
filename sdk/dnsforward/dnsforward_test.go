@@ -1,0 +1,260 @@
+package dnsforward
+
+import (
+	"context"
+	"encoding/binary"
+	"io"
+	"net"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+)
+
+// query builds a minimal A query for example.com, optionally with an EDNS0 OPT.
+func query(id uint16, edns int) []byte {
+	q := []byte{byte(id >> 8), byte(id), 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0}
+	q = append(q, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1)
+	if edns > 0 {
+		q[11] = 1
+		q = append(q, 0, 0, typeOPT, byte(edns>>8), byte(edns), 0, 0, 0, 0, 0, 0)
+	}
+	return q
+}
+
+// answer copies the query as a response carrying one TXT-ish record of
+// payload bytes, so tests can control the response size.
+func answer(q []byte, payload int) []byte {
+	end := questionEnd(q)
+	a := append([]byte(nil), q[:end]...)
+	a[2] |= 0x80
+	binary.BigEndian.PutUint16(a[6:8], 1)
+	a = append(a, 0xC0, 12, 0, 16, 0, 1, 0, 0, 0, 60, byte(payload>>8), byte(payload))
+	return append(a, make([]byte, payload)...)
+}
+
+func serveConns(t *testing.T, ln net.Listener, handle func(net.Conn)) {
+	t.Helper()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); handle(c) }()
+		}
+	}()
+}
+
+func fakeDNS(t *testing.T, payload int) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	serveConns(t, ln, func(c net.Conn) {
+		q, err := readFrame(c)
+		if err == nil {
+			_ = writeFrame(c, answer(q, payload))
+		}
+	})
+	return ln.Addr().String()
+}
+
+type fakeSocks struct {
+	addr    string
+	mu      sync.Mutex
+	targets []string
+	user    string
+	pass    string
+}
+
+// fakeSOCKS5 speaks user/pass auth and CONNECT, records the requested target
+// and tunnels to realDNS instead of the (unroutable) requested address.
+func fakeSOCKS5(t *testing.T, realDNS string) *fakeSocks {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	s := &fakeSocks{addr: ln.Addr().String()}
+	serveConns(t, ln, func(c net.Conn) {
+		b := make([]byte, 262)
+		if _, err := io.ReadFull(c, b[:2]); err != nil || b[0] != 5 {
+			return
+		}
+		io.ReadFull(c, b[:b[1]])
+		c.Write([]byte{5, 2}) // user/pass
+		io.ReadFull(c, b[:2])
+		ul := int(b[1])
+		io.ReadFull(c, b[:ul+1])
+		user := string(b[:ul])
+		pl := int(b[ul])
+		io.ReadFull(c, b[:pl])
+		s.mu.Lock()
+		s.user, s.pass = user, string(b[:pl])
+		s.mu.Unlock()
+		c.Write([]byte{1, 0})
+		io.ReadFull(c, b[:4]) // ver cmd rsv atyp
+		if b[1] != 1 || b[3] != 1 {
+			return
+		}
+		io.ReadFull(c, b[:6])
+		target := net.JoinHostPort(net.IP(b[:4]).String(), strconv.Itoa(int(binary.BigEndian.Uint16(b[4:6]))))
+		s.mu.Lock()
+		s.targets = append(s.targets, target)
+		s.mu.Unlock()
+		up, err := net.Dial("tcp", realDNS)
+		if err != nil {
+			c.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
+			return
+		}
+		defer up.Close()
+		c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+		go io.Copy(up, c)
+		io.Copy(c, up)
+	})
+	return s
+}
+
+func udpExchange(t *testing.T, addr string, q []byte) []byte {
+	t.Helper()
+	c, err := net.Dial("udp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write(q); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 65535)
+	n, err := c.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf[:n]
+}
+
+func start(t *testing.T, cfg Config) string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	cfg.Listen = "127.0.0.1:0"
+	addr, err := Start(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+func TestUDPQueryThroughSOCKS5(t *testing.T) {
+	s := fakeSOCKS5(t, fakeDNS(t, 4))
+	addr := start(t, Config{Resolvers: []string{"10.9.9.9:53"}, ProxyURL: "socks5h://oasm:tok@" + s.addr})
+
+	q := query(0xBEEF, 0)
+	resp := udpExchange(t, addr, q)
+	if string(resp[:2]) != string(q[:2]) || resp[2]&0x80 == 0 || binary.BigEndian.Uint16(resp[6:8]) != 1 {
+		t.Fatalf("unexpected answer % x", resp)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.targets) != 1 || s.targets[0] != "10.9.9.9:53" {
+		t.Fatalf("socks targets = %v, want [10.9.9.9:53]", s.targets)
+	}
+	if s.user != "oasm" || s.pass != "tok" {
+		t.Fatalf("socks auth = %q/%q", s.user, s.pass)
+	}
+}
+
+func TestTCPQuery(t *testing.T) {
+	addr := start(t, Config{Resolvers: []string{fakeDNS(t, 4)}})
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := writeFrame(c, query(7, 0)); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := readFrame(c)
+	if err != nil || binary.BigEndian.Uint16(resp[6:8]) != 1 {
+		t.Fatalf("resp=% x err=%v", resp, err)
+	}
+}
+
+func TestNoProxyDialsDirect(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	addr := start(t, Config{Resolvers: []string{fakeDNS(t, 4)}})
+	resp := udpExchange(t, addr, query(1, 0))
+	if binary.BigEndian.Uint16(resp[6:8]) != 1 {
+		t.Fatalf("no answer: % x", resp)
+	}
+}
+
+func TestFirstResolverDown(t *testing.T) {
+	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	deadAddr := dead.Addr().String()
+	dead.Close() // port now refuses connections
+	addr := start(t, Config{Resolvers: []string{deadAddr, fakeDNS(t, 4)}})
+	resp := udpExchange(t, addr, query(2, 0))
+	if binary.BigEndian.Uint16(resp[6:8]) != 1 {
+		t.Fatalf("second resolver not used: % x", resp)
+	}
+}
+
+func TestAllResolversDownServfail(t *testing.T) {
+	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	deadAddr := dead.Addr().String()
+	dead.Close()
+	addr := start(t, Config{Resolvers: []string{deadAddr}})
+	resp := udpExchange(t, addr, query(3, 0))
+	if resp[3]&0x0F != 2 || resp[0] != 0 || resp[1] != 3 {
+		t.Fatalf("want SERVFAIL for id 3, got % x", resp)
+	}
+}
+
+func TestLargeUDPAnswerTruncated(t *testing.T) {
+	addr := start(t, Config{Resolvers: []string{fakeDNS(t, 900)}})
+
+	resp := udpExchange(t, addr, query(4, 0))
+	if resp[2]&tcBit == 0 || len(resp) > 512 {
+		t.Fatalf("classic client: want TC and <=512 bytes, got len=%d flags=%x", len(resp), resp[2])
+	}
+	resp = udpExchange(t, addr, query(5, 4096))
+	if resp[2]&tcBit != 0 || len(resp) < 900 {
+		t.Fatalf("EDNS 4096 client: want full answer, got len=%d flags=%x", len(resp), resp[2])
+	}
+}
+
+func TestEnvDefaults(t *testing.T) {
+	dns := fakeDNS(t, 4)
+	t.Setenv("OASM_DNS_RESOLVERS", "127.0.0.1:1, "+dns)
+	t.Setenv("ALL_PROXY", "")
+	addr := start(t, Config{})
+	if binary.BigEndian.Uint16(udpExchange(t, addr, query(6, 0))[6:8]) != 1 {
+		t.Fatal("env resolvers not used")
+	}
+}
+
+func TestStopsWhenContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	addr, err := Start(ctx, Config{Listen: "127.0.0.1:0", Resolvers: []string{"127.0.0.1:1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if c, err := net.DialTimeout("tcp", addr, 100*time.Millisecond); err != nil {
+			return
+		} else {
+			c.Close()
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	t.Fatal("listener still accepting after ctx cancel")
+}
