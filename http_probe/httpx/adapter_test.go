@@ -294,7 +294,13 @@ func TestValidate(t *testing.T) {
 			t.Errorf("%q rejected: %v", v, err)
 		}
 	}
-	bad := []string{"", "10.0.0.0/24", "*.example.com", "a.com,b.com", "example.com:80-90"}
+	bad := []string{
+		"", "10.0.0.0/24", "*.example.com", "a.com,b.com", "example.com:80-90",
+		// SingleHost only looks at the part before / ? #, but httpx -u splits the
+		// raw value on commas: these must not smuggle a second host through.
+		"example.com/x,evil.com", "example.com?a,10.0.0.5:8080", "example.com evil.com",
+		"example.com\tevil.com", "example.com\nevil.com", "example.com\x00", "example.com/x\u2028evil.com",
+	}
 	for _, v := range bad {
 		if err := (Adapter{}).Validate(context.Background(), map[string]any{"target": v}); err == nil {
 			t.Errorf("%q must be rejected", v)

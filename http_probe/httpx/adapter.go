@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 	"github.com/oasm-platform/oasm-connectors/sdk/dnsforward"
@@ -34,13 +35,22 @@ func (Adapter) Validate(_ context.Context, inputs map[string]any) error {
 
 // targetOf returns the trimmed target as given (host:port or URL, handed to
 // httpx verbatim) after the SDK's single-host checks reject CIDRs, ranges,
-// lists and wildcards.
+// lists and wildcards. SingleHost only inspects the part before the first
+// / ? #, while httpx -u splits the raw value on commas, so "a.com/x,evil.com"
+// would pass it and still probe evil.com: commas, whitespace and control
+// characters are rejected on the whole value.
 func targetOf(inputs map[string]any) (string, error) {
 	if _, err := connector.SingleHost(inputs); err != nil {
 		return "", err
 	}
 	raw, _ := inputs["target"].(string)
-	return strings.TrimSpace(raw), nil
+	target := strings.TrimSpace(raw)
+	if strings.ContainsFunc(target, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return "", fmt.Errorf("invalid target %q (single host only, no lists)", raw)
+	}
+	return target, nil
 }
 
 // Execute runs httpx for the target and emits one Finding per output line.
