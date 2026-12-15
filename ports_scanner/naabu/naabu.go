@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -48,7 +49,7 @@ func validPortSpec(s string) bool { return portSpec.MatchString(s) }
 // buildArgs is the naabu command line: CONNECT scan (the container has no raw
 // sockets), JSON lines out, DNS through the local forwarder, and the worker's
 // SOCKS5 proxy when one is configured.
-func buildArgs(target, resolver string, cfg *naabuConfig, allProxy string) []string {
+func buildArgs(target, resolver string, cfg *naabuConfig, allProxy string) ([]string, error) {
 	args := []string{"-host", target, "-s", "c", "-json", "-silent", "-r", resolver}
 	if cfg.Ports != "" {
 		args = append(args, "-p", cfg.Ports)
@@ -59,31 +60,36 @@ func buildArgs(target, resolver string, cfg *naabuConfig, allProxy string) []str
 		}
 		args = append(args, "-top-ports", top)
 	}
-	if addr, auth := splitProxy(allProxy); addr != "" {
+	addr, auth, err := splitProxy(allProxy)
+	if err != nil {
+		return nil, err
+	}
+	if addr != "" {
 		args = append(args, "-proxy", addr)
 		if auth != "" {
 			args = append(args, "-proxy-auth", auth)
 		}
 	}
-	return args
+	return args, nil
 }
 
 // splitProxy turns ALL_PROXY (socks5h://user:pass@host:port) into naabu's
-// -proxy host:port and -proxy-auth user:pass. Empty or unparsable input yields
-// no proxy flags.
-func splitProxy(raw string) (addr, auth string) {
+// -proxy host:port and -proxy-auth user:pass. Empty input yields no proxy
+// flags; an unparsable value is an error, since scanning without the proxy
+// would bypass the worker's egress policy.
+func splitProxy(raw string) (addr, auth string, err error) {
 	if raw == "" {
-		return "", ""
+		return "", "", nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return "", ""
+		return "", "", errors.New("naabu: ALL_PROXY is not a valid proxy URL")
 	}
 	if u.User != nil {
 		pass, _ := u.User.Password()
 		auth = u.User.Username() + ":" + pass
 	}
-	return u.Host, auth
+	return u.Host, auth, nil
 }
 
 // openPortFinding mirrors the nmap connector's finding: Ports uses the

@@ -319,3 +319,12 @@ func TestNoTargetOutcome_IPLiteralIsError(t *testing.T) {
 		}
 	}
 }
+
+// A proxy that cannot be parsed must fail the run, not silently scan direct.
+func TestExecute_UnparsableAllProxyIsError(t *testing.T) {
+	t.Setenv("ALL_PROXY", "socks5h://u:p@host:bad port")
+	fs, err := run(t, "default")
+	if err == nil || !strings.Contains(err.Error(), "ALL_PROXY") || len(fs) != 0 {
+		t.Fatalf("want ALL_PROXY error, got %d, %v", len(fs), err)
+	}
+}

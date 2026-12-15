@@ -55,6 +55,11 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return err
 	}
 
+	// Fail on a bad proxy before anything starts (not retryable).
+	if _, _, err := splitProxy(os.Getenv("ALL_PROXY")); err != nil {
+		return err
+	}
+
 	procCtx, cancel := context.WithTimeout(ctx, hardTimeout)
 	defer cancel()
 
@@ -63,7 +68,11 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return fmt.Errorf("retryable: naabu: start dns forwarder: %w", err)
 	}
 
-	cmd := exec.CommandContext(procCtx, envOr("NAABU_BIN", "naabu"), buildArgs(target, resolver, cfg, os.Getenv("ALL_PROXY"))...)
+	args, err := buildArgs(target, resolver, cfg, os.Getenv("ALL_PROXY"))
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(procCtx, envOr("NAABU_BIN", "naabu"), args...)
 	cmd.WaitDelay = 2 * time.Second // a grandchild holding stdout must not block Wait
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
