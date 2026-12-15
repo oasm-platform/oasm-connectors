@@ -309,3 +309,20 @@ func TestMismatchedIDTriesNextResolver(t *testing.T) {
 		t.Fatalf("mismatched-id answer accepted: % x", resp)
 	}
 }
+
+// A datagram shorter than a DNS header is dropped, not echoed back.
+func TestShortQueryIsDropped(t *testing.T) {
+	addr := start(t, Config{Resolvers: []string{fakeDNS(t, 4)}})
+	c, err := net.Dial("udp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte{1, 2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if n, err := c.Read(make([]byte, 64)); err == nil {
+		t.Fatalf("short query got a %d byte reply", n)
+	}
+}

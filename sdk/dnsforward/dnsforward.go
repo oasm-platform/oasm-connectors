@@ -133,8 +133,11 @@ func (f *forwarder) serveUDP(ctx context.Context, pc net.PacketConn) {
 		q := append([]byte(nil), buf[:n]...)
 		go func() {
 			resp := f.resolve(ctx, q)
-			if limit := udpLimit(q); len(resp) > limit {
-				resp = truncate(resp, limit)
+			if resp == nil {
+				return
+			}
+			if len(resp) > udpLimit(q) {
+				resp = truncate(resp)
 			}
 			_, _ = pc.WriteTo(resp, addr)
 		}()
@@ -157,7 +160,11 @@ func (f *forwarder) serveTCP(ctx context.Context, ln net.Listener) {
 				if err != nil {
 					return
 				}
-				if err := writeFrame(c, f.resolve(ctx, q)); err != nil {
+				resp := f.resolve(ctx, q)
+				if resp == nil {
+					return
+				}
+				if err := writeFrame(c, resp); err != nil {
 					return
 				}
 			}
@@ -166,10 +173,11 @@ func (f *forwarder) serveTCP(ctx context.Context, ln net.Listener) {
 }
 
 // resolve returns the first upstream answer, or SERVFAIL so the client fails
-// fast instead of waiting out its own timeout.
+// fast instead of waiting out its own timeout. A query shorter than a DNS
+// header is garbage: nil, the caller drops it.
 func (f *forwarder) resolve(ctx context.Context, query []byte) []byte {
 	if len(query) < headerLen {
-		return query
+		return nil
 	}
 	select {
 	case f.sem <- struct{}{}:
@@ -240,7 +248,7 @@ func servfail(query []byte) []byte {
 
 // truncate cuts resp to header+question and sets TC so the client retries
 // over TCP (RFC 1035 4.2.1).
-func truncate(resp []byte, limit int) []byte {
+func truncate(resp []byte) []byte {
 	end := questionEnd(resp)
 	out := append([]byte(nil), resp[:end]...)
 	out[2] |= tcBit
