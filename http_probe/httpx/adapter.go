@@ -28,39 +28,39 @@ var forwarderListen = "127.0.0.1:5353"
 type Adapter struct{}
 
 func (Adapter) Validate(_ context.Context, inputs map[string]any) error {
-	_, _, err := targetOf(inputs)
+	_, err := targetOf(inputs)
 	return err
 }
 
 // targetOf returns the trimmed target as given (host:port or URL, handed to
 // httpx verbatim) after the SDK's single-host checks reject CIDRs, ranges,
 // lists and wildcards.
-func targetOf(inputs map[string]any) (target, host string, err error) {
-	if host, err = connector.SingleHost(inputs); err != nil {
-		return "", "", err
+func targetOf(inputs map[string]any) (string, error) {
+	if _, err := connector.SingleHost(inputs); err != nil {
+		return "", err
 	}
 	raw, _ := inputs["target"].(string)
-	return strings.TrimSpace(raw), host, nil
+	return strings.TrimSpace(raw), nil
 }
 
 // Execute runs httpx for the target and emits one Finding per output line.
 // Containers on the internal network have no DNS of their own, so httpx
 // queries a local forwarder that relays through the worker proxy.
 func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- connector.Finding) error {
-	target, _, err := targetOf(inputs)
+	target, err := targetOf(inputs)
 	if err != nil {
 		return err
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, hardTimeout)
+	procCtx, cancel := context.WithTimeout(ctx, hardTimeout)
 	defer cancel()
 
-	resolver, err := dnsforward.Start(runCtx, dnsforward.Config{Listen: forwarderListen})
+	resolver, err := dnsforward.Start(procCtx, dnsforward.Config{Listen: forwarderListen})
 	if err != nil {
 		return fmt.Errorf("retryable: httpx: start dns forwarder: %w", err)
 	}
 
-	cmd := exec.CommandContext(runCtx, envOr("HTTPX_BIN", "httpx"), buildArgs(target, resolver, os.Getenv("HTTP_PROXY"))...)
+	cmd := exec.CommandContext(procCtx, envOr("HTTPX_BIN", "httpx"), buildArgs(target, resolver, os.Getenv("HTTP_PROXY"))...)
 	cmd.WaitDelay = 2 * time.Second // a grandchild holding stdout must not block Wait
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -89,8 +89,8 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 			continue
 		}
 		select {
-		case <-runCtx.Done():
-			emitErr = runCtx.Err()
+		case <-procCtx.Done():
+			emitErr = procCtx.Err()
 		case out <- f:
 		}
 		if emitErr != nil {
@@ -106,7 +106,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if runCtx.Err() == context.DeadlineExceeded {
+	if procCtx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("httpx: timed out after %s", hardTimeout)
 	}
 	if scanErr != nil {

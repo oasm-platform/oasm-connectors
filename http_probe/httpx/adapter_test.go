@@ -18,19 +18,30 @@ import (
 
 var (
 	fakeBin     string
+	fakeDir     string
 	fakeBinOnce sync.Once
 )
+
+// TestMain removes the compiled fake once every test has run.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if fakeDir != "" {
+		_ = os.RemoveAll(fakeDir)
+	}
+	os.Exit(code)
+}
 
 // buildFake compiles the fake httpx once per test run (os.MkdirTemp, not
 // t.TempDir, so the binary outlives the first test) and points the adapter at it.
 func buildFake(t *testing.T) {
 	t.Helper()
 	fakeBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "fake-httpx-*")
+		var err error
+		fakeDir, err = os.MkdirTemp("", "fake-httpx-*")
 		if err != nil {
 			t.Fatalf("create temp dir: %v", err)
 		}
-		fakeBin = filepath.Join(dir, "fake-httpx")
+		fakeBin = filepath.Join(fakeDir, "fake-httpx")
 		if out, err := exec.Command("go", "build", "-o", fakeBin, "./testdata/fake-httpx").CombinedOutput(); err != nil {
 			t.Fatalf("build fake-httpx: %v\n%s", err, out)
 		}
@@ -221,6 +232,32 @@ func TestCapData_DropsBulkFieldsWhenTruncationIsNotEnough(t *testing.T) {
 	got := capData(line)
 	if len(got) > maxDataBytes || !json.Valid([]byte(got)) {
 		t.Fatalf("len %d valid %v", len(got), json.Valid([]byte(got)))
+	}
+}
+
+func TestCapData_OversizedHeaderFallsBackToMinimalObject(t *testing.T) {
+	hdr := map[string]any{}
+	for i := 0; i < 20; i++ {
+		hdr[string(rune('a'+i))] = strings.Repeat("h", 100<<10) // 2 MiB of headers
+	}
+	line, _ := json.Marshal(map[string]any{
+		"url": "https://example.com", "input": "example.com:443", "host": "example.com", "port": "443",
+		"status_code": 200, "failed": false, "title": "T", "scheme": "https", "a": []string{"1.2.3.4"},
+		"header": hdr, "body": "b",
+	})
+	got := capData(line)
+	if len(got) > maxDataBytes {
+		t.Fatalf("len %d over cap", len(got))
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(got), &m); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m["header"]; ok {
+		t.Error("header must be dropped")
+	}
+	if m["url"] != "https://example.com" || m["status_code"] != float64(200) || m["title"] != "T" {
+		t.Errorf("minimal fields lost: %s", got)
 	}
 }
 

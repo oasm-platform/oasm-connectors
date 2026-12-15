@@ -80,9 +80,14 @@ func parseLine(raw []byte, target string) (connector.Finding, error) {
 	}, nil
 }
 
-// capData returns the line verbatim unless it exceeds maxDataBytes. Then the
-// bulk fields are truncated (still valid JSON, still one object); if that is not
-// enough they are dropped.
+// minimalFields is what survives when even dropping every bulk field and
+// `header` leaves a line over the cap: enough for the core to keep the row.
+var minimalFields = []string{"url", "input", "host", "port", "status_code", "failed", "title", "webserver", "content_type", "a", "scheme"}
+
+// capData returns the line verbatim unless it exceeds maxDataBytes. Then, in
+// order until it fits: the bulk fields are truncated, dropped, `header` is
+// dropped, and finally only minimalFields are kept. The result is always valid
+// JSON and never above maxDataBytes.
 func capData(raw []byte) string {
 	if len(raw) <= maxDataBytes {
 		return string(raw)
@@ -91,19 +96,39 @@ func capData(raw []byte) string {
 	dec.UseNumber() // keep numbers exactly as httpx wrote them
 	var m map[string]any
 	if err := dec.Decode(&m); err != nil {
-		return string(raw)
+		return "{}"
+	}
+	fits := func() (string, bool) {
+		out, err := json.Marshal(m)
+		return string(out), err == nil && len(out) <= maxDataBytes
 	}
 	for _, f := range bulkFields {
 		if s, ok := m[f].(string); ok {
 			m[f] = truncateUTF8(s, maxFieldBytes)
 		}
 	}
-	out, err := json.Marshal(m)
-	if err != nil || len(out) > maxDataBytes {
-		for _, f := range bulkFields {
-			delete(m, f)
+	if out, ok := fits(); ok {
+		return out
+	}
+	for _, f := range bulkFields {
+		delete(m, f)
+	}
+	if out, ok := fits(); ok {
+		return out
+	}
+	delete(m, "header")
+	if out, ok := fits(); ok {
+		return out
+	}
+	min := make(map[string]any, len(minimalFields))
+	for _, f := range minimalFields {
+		if v, ok := m[f]; ok {
+			min[f] = v
 		}
-		out, _ = json.Marshal(m)
+	}
+	out, _ := json.Marshal(min)
+	if len(out) > maxDataBytes {
+		return "{}"
 	}
 	return string(out)
 }
