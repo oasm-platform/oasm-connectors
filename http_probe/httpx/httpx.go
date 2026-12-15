@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,7 +40,8 @@ type httpxLine struct {
 
 // buildArgs is the built-in httpx command line (-u host:port, JSON out) plus
 // the connector wiring: the DNS forwarder as resolver, the worker proxy for
-// traffic, and a response read cap that bounds adapter memory.
+// traffic (SOCKS5, see socksProxy), and a response read cap that bounds
+// adapter memory.
 func buildArgs(target, resolver, proxy string) []string {
 	args := []string{
 		"-duc", "-u", target,
@@ -52,6 +55,25 @@ func buildArgs(target, resolver, proxy string) []string {
 		args = append(args, "-http-proxy", proxy)
 	}
 	return args
+}
+
+// socksProxy turns ALL_PROXY (socks5h://user:pass@host:port) into the value for
+// -http-proxy. httpx must use the SOCKS5 listener, not the HTTP forward proxy:
+// for http:// targets the forward proxy answers dial failures and policy
+// denials itself with synthetic 502/403 responses, which httpx would record as
+// the target's real answer. Over SOCKS5 they are connection errors (failed
+// probe). Go's transport resolves names remotely for socks5 as well, so the
+// scheme is normalised to socks5. Empty input means no proxy.
+func socksProxy(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "socks5" && u.Scheme != "socks5h") {
+		return "", errors.New("httpx: ALL_PROXY must be a socks5 or socks5h proxy URL")
+	}
+	u.Scheme = "socks5"
+	return u.String(), nil
 }
 
 // parseLine turns one httpx JSON line into a Finding. A failed probe (httpx

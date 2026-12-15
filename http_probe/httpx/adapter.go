@@ -52,6 +52,11 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return err
 	}
 
+	proxy, err := socksProxy(os.Getenv("ALL_PROXY"))
+	if err != nil {
+		return err
+	}
+
 	procCtx, cancel := context.WithTimeout(ctx, hardTimeout)
 	defer cancel()
 
@@ -60,7 +65,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return fmt.Errorf("retryable: httpx: start dns forwarder: %w", err)
 	}
 
-	cmd := exec.CommandContext(procCtx, envOr("HTTPX_BIN", "httpx"), buildArgs(target, resolver, os.Getenv("HTTP_PROXY"))...)
+	cmd := exec.CommandContext(procCtx, envOr("HTTPX_BIN", "httpx"), buildArgs(target, resolver, proxy)...)
 	cmd.WaitDelay = 2 * time.Second // a grandchild holding stdout must not block Wait
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

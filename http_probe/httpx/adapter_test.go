@@ -156,7 +156,7 @@ func TestExecute_FailedProbeWithoutURLFallsBackToInput(t *testing.T) {
 func TestExecute_ArgvMatchesBuiltIn(t *testing.T) {
 	argsFile := filepath.Join(t.TempDir(), "args.json")
 	t.Setenv("FAKE_HTTPX_ARGS_FILE", argsFile)
-	t.Setenv("HTTP_PROXY", "http://u:p@proxy:3128")
+	t.Setenv("ALL_PROXY", "socks5h://u:p%2Bq@proxy:1080")
 	if _, err := run(t, "default"); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestExecute_ArgvMatchesBuiltIn(t *testing.T) {
 	n := len(want)
 	// The resolver is the bound forwarder (port 0 here, 5353 in production).
 	if len(got) != n+3 || !slices.Equal(got[:n], want) || !strings.HasPrefix(got[n], "127.0.0.1:") ||
-		got[n+1] != "-http-proxy" || got[n+2] != "http://u:p@proxy:3128" {
+		got[n+1] != "-http-proxy" || got[n+2] != "socks5://u:p+q@proxy:1080" {
 		t.Errorf("argv = %v", got)
 	}
 }
@@ -179,7 +179,7 @@ func TestExecute_ArgvMatchesBuiltIn(t *testing.T) {
 func TestExecute_OmitsProxyWhenUnset(t *testing.T) {
 	argsFile := filepath.Join(t.TempDir(), "args.json")
 	t.Setenv("FAKE_HTTPX_ARGS_FILE", argsFile)
-	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("ALL_PROXY", "")
 	if _, err := run(t, "default"); err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +298,31 @@ func TestValidate(t *testing.T) {
 	for _, v := range bad {
 		if err := (Adapter{}).Validate(context.Background(), map[string]any{"target": v}); err == nil {
 			t.Errorf("%q must be rejected", v)
+		}
+	}
+}
+
+// httpx must never be pointed at the HTTP forward proxy (synthetic 502/403
+// answers would be recorded as the target's response), nor run unproxied.
+func TestExecute_HTTPProxyIsNotUsed(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args.json")
+	t.Setenv("FAKE_HTTPX_ARGS_FILE", argsFile)
+	t.Setenv("HTTP_PROXY", "http://u:p@proxy:3128")
+	t.Setenv("ALL_PROXY", "")
+	if _, err := run(t, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readArgs(t, argsFile); slices.Contains(got, "-http-proxy") {
+		t.Errorf("HTTP_PROXY must not feed -http-proxy, got %v", got)
+	}
+}
+
+func TestExecute_NonSocksAllProxyIsError(t *testing.T) {
+	for _, v := range []string{"http://u:p@proxy:3128", "socks5h://u:p@host:bad port"} {
+		t.Setenv("ALL_PROXY", v)
+		fs, err := run(t, "default")
+		if err == nil || !strings.Contains(err.Error(), "ALL_PROXY") || len(fs) != 0 {
+			t.Errorf("%q: want ALL_PROXY error, got %d, %v", v, len(fs), err)
 		}
 	}
 }
