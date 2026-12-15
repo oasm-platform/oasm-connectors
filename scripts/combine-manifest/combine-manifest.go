@@ -50,6 +50,9 @@ type Manifest struct {
 	// through the worker egress proxy, or "direct" for raw TCP/UDP probes a
 	// proxy cannot carry (port scanners).
 	Egress string `yaml:"egress,omitempty" json:"egress,omitempty"`
+	// Preinstalled connectors are installed in every workspace and cannot be
+	// uninstalled.
+	Preinstalled bool `yaml:"preinstalled,omitempty" json:"preinstalled,omitempty"`
 	// Logo is the base64-encoded logo.png sitting next to manifest.yaml.
 	// yaml:"-" keeps "logo:" in manifest.yaml an unknown-field error; the
 	// image itself never lives in YAML.
