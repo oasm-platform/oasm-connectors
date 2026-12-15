@@ -11,11 +11,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -24,11 +24,14 @@ import (
 const (
 	defaultListen = "127.0.0.1:5353"
 	// attemptTimeout bounds dial plus exchange for one resolver.
-	attemptTimeout = 5 * time.Second
-	headerLen      = 12
-	maxMsg         = 65535
-	tcBit          = 0x02 // TC flag, in the first flags byte
-	typeOPT        = 41
+	attemptTimeout = 3 * time.Second
+	// maxInflight bounds concurrent queries (UDP and TCP together); each one
+	// opens its own SOCKS tunnel.
+	maxInflight = 256
+	headerLen   = 12
+	maxMsg      = 65535
+	tcBit       = 0x02 // TC flag, in the first flags byte
+	typeOPT     = 41
 )
 
 // Config configures Start. Zero values fall back to the documented defaults.
@@ -74,7 +77,7 @@ func Start(ctx context.Context, cfg Config) (string, error) {
 		return "", fmt.Errorf("dnsforward: listen tcp: %w", err)
 	}
 
-	f := &forwarder{resolvers: cfg.Resolvers, dialer: dialer}
+	f := &forwarder{resolvers: cfg.Resolvers, dialer: dialer, sem: make(chan struct{}, maxInflight)}
 	go func() {
 		<-ctx.Done()
 		_ = pc.Close()
@@ -117,6 +120,7 @@ func newDialer(proxyURL string) (proxy.ContextDialer, error) {
 type forwarder struct {
 	resolvers []string
 	dialer    proxy.ContextDialer
+	sem       chan struct{}
 }
 
 func (f *forwarder) serveUDP(ctx context.Context, pc net.PacketConn) {
@@ -138,17 +142,15 @@ func (f *forwarder) serveUDP(ctx context.Context, pc net.PacketConn) {
 }
 
 func (f *forwarder) serveTCP(ctx context.Context, ln net.Listener) {
-	var wg sync.WaitGroup
-	defer wg.Wait()
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		wg.Add(1)
 		go func() {
-			defer wg.Done()
 			defer c.Close()
+			// Accepted conns are not closed with the listener.
+			defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 			for {
 				_ = c.SetDeadline(time.Now().Add(30 * time.Second))
 				q, err := readFrame(c)
@@ -169,8 +171,15 @@ func (f *forwarder) resolve(ctx context.Context, query []byte) []byte {
 	if len(query) < headerLen {
 		return query
 	}
+	select {
+	case f.sem <- struct{}{}:
+		defer func() { <-f.sem }()
+	case <-ctx.Done():
+		return servfail(query)
+	}
 	for _, r := range f.resolvers {
-		if resp, err := f.exchange(ctx, r, query); err == nil {
+		resp, err := f.exchange(ctx, r, query)
+		if err == nil && resp[0] == query[0] && resp[1] == query[1] {
 			return resp
 		}
 	}
@@ -193,7 +202,7 @@ func (f *forwarder) exchange(ctx context.Context, resolver string, query []byte)
 	return readFrame(conn)
 }
 
-func writeFrame(w net.Conn, msg []byte) error {
+func writeFrame(w io.Writer, msg []byte) error {
 	if len(msg) > maxMsg {
 		return errors.New("dnsforward: message too large")
 	}
@@ -204,31 +213,19 @@ func writeFrame(w net.Conn, msg []byte) error {
 	return err
 }
 
-func readFrame(r net.Conn) ([]byte, error) {
+func readFrame(r io.Reader) ([]byte, error) {
 	var hdr [2]byte
-	if _, err := readFull(r, hdr[:]); err != nil {
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return nil, err
 	}
 	msg := make([]byte, binary.BigEndian.Uint16(hdr[:]))
-	if _, err := readFull(r, msg); err != nil {
+	if _, err := io.ReadFull(r, msg); err != nil {
 		return nil, err
 	}
 	if len(msg) < headerLen {
 		return nil, errors.New("dnsforward: short dns message")
 	}
 	return msg, nil
-}
-
-func readFull(r net.Conn, b []byte) (int, error) {
-	n := 0
-	for n < len(b) {
-		m, err := r.Read(b[n:])
-		n += m
-		if err != nil {
-			return n, err
-		}
-	}
-	return n, nil
 }
 
 // servfail builds a SERVFAIL reply echoing the query's id and question.

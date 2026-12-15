@@ -3,8 +3,10 @@ package dnsforward
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"testing"
@@ -142,6 +144,7 @@ func start(t *testing.T, cfg Config) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	t.Setenv("ALL_PROXY", "") // hermetic: a connector env sets it
 	cfg.Listen = "127.0.0.1:0"
 	addr, err := Start(ctx, cfg)
 	if err != nil {
@@ -187,7 +190,6 @@ func TestTCPQuery(t *testing.T) {
 }
 
 func TestNoProxyDialsDirect(t *testing.T) {
-	t.Setenv("ALL_PROXY", "")
 	addr := start(t, Config{Resolvers: []string{fakeDNS(t, 4)}})
 	resp := udpExchange(t, addr, query(1, 0))
 	if binary.BigEndian.Uint16(resp[6:8]) != 1 {
@@ -233,7 +235,6 @@ func TestLargeUDPAnswerTruncated(t *testing.T) {
 func TestEnvDefaults(t *testing.T) {
 	dns := fakeDNS(t, 4)
 	t.Setenv("OASM_DNS_RESOLVERS", "127.0.0.1:1, "+dns)
-	t.Setenv("ALL_PROXY", "")
 	addr := start(t, Config{})
 	if binary.BigEndian.Uint16(udpExchange(t, addr, query(6, 0))[6:8]) != 1 {
 		t.Fatal("env resolvers not used")
@@ -241,20 +242,70 @@ func TestEnvDefaults(t *testing.T) {
 }
 
 func TestStopsWhenContextEnds(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
 	ctx, cancel := context.WithCancel(context.Background())
 	addr, err := Start(ctx, Config{Listen: "127.0.0.1:0", Resolvers: []string{"127.0.0.1:1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An open client conn must be closed too.
+	open, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
 	cancel()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if c, err := net.DialTimeout("tcp", addr, 100*time.Millisecond); err != nil {
-			return
-		} else {
+
+	_ = open.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := open.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("open tcp conn not closed on cancel: %v", err)
+	}
+	waitUntil(t, "tcp listener closed", func() bool {
+		c, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+		if err == nil {
 			c.Close()
-			time.Sleep(20 * time.Millisecond)
+		}
+		return err != nil
+	})
+	waitUntil(t, "udp socket closed", func() bool {
+		c, err := net.Dial("udp", addr)
+		if err != nil {
+			return true
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(200 * time.Millisecond))
+		_, _ = c.Write(query(9, 0))
+		_, err = c.Read(make([]byte, 512)) // closed port -> ICMP refused
+		return err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
+	})
+}
+
+func waitUntil(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
 		}
 	}
-	t.Fatal("listener still accepting after ctx cancel")
+	t.Fatal(what, "timed out")
+}
+
+func TestMismatchedIDTriesNextResolver(t *testing.T) {
+	bad, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { bad.Close() })
+	serveConns(t, bad, func(c net.Conn) {
+		if q, err := readFrame(c); err == nil {
+			a := answer(q, 4)
+			a[0] ^= 0xFF
+			_ = writeFrame(c, a)
+		}
+	})
+	addr := start(t, Config{Resolvers: []string{bad.Addr().String(), fakeDNS(t, 4)}})
+	q := query(0x1234, 0)
+	if resp := udpExchange(t, addr, q); resp[0] != q[0] || binary.BigEndian.Uint16(resp[6:8]) != 1 {
+		t.Fatalf("mismatched-id answer accepted: % x", resp)
+	}
 }
