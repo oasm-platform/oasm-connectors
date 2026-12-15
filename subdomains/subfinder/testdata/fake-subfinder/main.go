@@ -21,6 +21,16 @@ func main() {
 	case "subfail":
 		fmt.Fprintln(os.Stderr, "subfinder: all sources failed")
 		os.Exit(1)
+	case "dnsxdie":
+		// Far more than a pipe buffer, so a reader-less pipe blocks us.
+		for i := 0; i < 20000; i++ {
+			fmt.Printf("host-%d.example.com\n", i)
+		}
+		os.Exit(0)
+	case "soaonly":
+		fmt.Println("www.example.com")
+		fmt.Println("dead.example.com")
+		os.Exit(0)
 	}
 	fmt.Println("www.example.com")
 	fmt.Println("mail.example.com")

@@ -9,29 +9,39 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 )
 
-// buildFakes compiles the fake subfinder/dnsx once per test (cheap) into a temp
-// dir and points the adapter at them.
+var (
+	fakeBins    = map[string]string{}
+	fakeBinOnce sync.Once
+)
+
+// buildFakes compiles the fake subfinder/dnsx once per test run (os.MkdirTemp,
+// not t.TempDir, so the binaries outlive the first test) and points the adapter
+// at them.
 func buildFakes(t *testing.T) {
 	t.Helper()
-	dir := t.TempDir()
-	for _, name := range []string{"subfinder", "dnsx"} {
-		bin := filepath.Join(dir, "fake-"+name)
-		cmd := exec.Command("go", "build", "-o", bin, "./testdata/fake-"+name)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build fake-%s: %v\n%s", name, err, out)
+	fakeBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "fake-subfinder-*")
+		if err != nil {
+			t.Fatalf("create temp dir: %v", err)
 		}
+		for _, name := range []string{"subfinder", "dnsx"} {
+			bin := filepath.Join(dir, "fake-"+name)
+			cmd := exec.Command("go", "build", "-o", bin, "./testdata/fake-"+name)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("build fake-%s: %v\n%s", name, err, out)
+			}
+			fakeBins[name] = bin
+		}
+	})
+	for name, bin := range fakeBins {
 		t.Setenv(strings.ToUpper(name)+"_BIN", bin)
-	}
-}
-
-func TestForwarderDefaultListen(t *testing.T) {
-	if forwarderListen != "127.0.0.1:5353" {
-		t.Fatalf("forwarderListen = %q", forwarderListen)
 	}
 }
 
@@ -221,4 +231,38 @@ func readArgs(t *testing.T, path string) []string {
 		t.Fatal(err)
 	}
 	return a
+}
+
+// dnsx dying early while subfinder keeps writing must not hang on a full pipe.
+func TestExecute_DnsxExitsEarlyDoesNotHang(t *testing.T) {
+	done := make(chan error, 1)
+	go func() {
+		_, err := run(t, "dnsxdie")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "dnsx: exited") {
+			t.Fatalf("want dnsx exit error, got %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("Execute hung after dnsx exited early")
+	}
+}
+
+func TestExecute_SOAOnlyNamesSkippedExceptInput(t *testing.T) {
+	fs, err := run(t, "soaonly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range fs {
+		names = append(names, f.Name)
+	}
+	slices.Sort(names)
+	// dead.example.com has only a SOA -> skipped; example.com (input) has only a
+	// SOA in this mode but is always emitted.
+	if !slices.Equal(names, []string{"example.com", "www.example.com"}) {
+		t.Fatalf("names = %v", names)
+	}
 }

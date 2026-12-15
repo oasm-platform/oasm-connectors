@@ -62,6 +62,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	sub.Stderr = subErr
 
 	dnsx := exec.CommandContext(runCtx, dnsxBin, buildDnsxArgs(resolver)...)
+	dnsx.WaitDelay = 2 * time.Second // the stdin copier can block reading a silent subfinder
 	dnsx.Stdin = io.MultiReader(strings.NewReader(target+"\n"), subOut)
 	dnsxOut, err := dnsx.StdoutPipe()
 	if err != nil {
@@ -83,6 +84,11 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	var unreadable string
 	scanErr := scanDnsx(dnsxOut, func(name string, records map[string][]string) error {
 		if name == "" || len(records) == 0 || seen[name] {
+			return nil
+		}
+		// A name with only a SOA is a dead name: dnsx reports the parent zone's
+		// SOA for NXDOMAIN. The input domain is always emitted.
+		if name != strings.ToLower(target) && len(records) == 1 && records["SOA"] != nil {
 			return nil
 		}
 		seen[name] = true
@@ -117,15 +123,20 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	// dnsx ends when subfinder's stdout hits EOF; reap dnsx first so the pipe
 	// is fully drained before subfinder's Wait closes it.
 	dnsxWait := dnsx.Wait()
+	if dnsxWait != nil {
+		// dnsx died early: subfinder may be blocked writing into a pipe nobody
+		// reads, so Wait on it would hang until hardTimeout.
+		_ = sub.Process.Kill()
+	}
 	subWait := sub.Wait()
 	if err := ctxOrWrap(ctx, runCtx, nil); err != nil {
 		return err
 	}
-	if subWait != nil {
-		return exitError("subfinder", target, subWait, subErr.String())
-	}
 	if dnsxWait != nil {
 		return exitError("dnsx", target, dnsxWait, dnsxErr.String())
+	}
+	if subWait != nil {
+		return exitError("subfinder", target, subWait, subErr.String())
 	}
 	if unreadable != "" {
 		return fmt.Errorf("retryable: dnsx: unreadable output line %q", unreadable)
