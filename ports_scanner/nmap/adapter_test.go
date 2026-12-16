@@ -342,12 +342,15 @@ func TestExecute_CancelledContext(t *testing.T) {
 }
 
 func TestValidPortSpec(t *testing.T) {
-	for _, ok := range []string{"80", "22,80,443", "1-1024", "1-100,443"} {
+	// "-", "1-" and "-1024" are nmap's open ranges; port 0 is legal with -p.
+	for _, ok := range []string{"80", "22,80,443", "1-1024", "1-100,443", "-", "1-", "-1024", "0", "65535"} {
 		if !validPortSpec(ok) {
 			t.Errorf("%q should be a valid port spec", ok)
 		}
 	}
-	for _, bad := range []string{"", "80 90", "-p 80", "80;rm -rf /", "top-ports"} {
+	// Out-of-range numbers make nmap exit non-zero, which would be retried
+	// as an outage instead of reported as a config error.
+	for _, bad := range []string{"", "80 90", "-p 80", "80;rm -rf /", "top-ports", "99999", "100-1", "22,70000", "1-65536"} {
 		if validPortSpec(bad) {
 			t.Errorf("%q should be rejected", bad)
 		}

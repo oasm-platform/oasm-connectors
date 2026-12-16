@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // categoryVulnerabilities is the manifest capability that switches the scan to
@@ -29,13 +30,34 @@ func noPingEnabled(cfg *nmapConfig) bool { return cfg.NoPing == nil || *cfg.NoPi
 
 // validPortSpec accepts only what nmap's -p grammar allows: digits, commas and
 // hyphens. Everything else is rejected before it reaches argv, so a malformed
-// or hostile spec cannot smuggle a flag into the nmap command line.
+// or hostile spec cannot smuggle a flag into the nmap command line. Numbers are
+// range-checked too: nmap exits non-zero on an out-of-range port, which would
+// surface as a retryable failure instead of a config error. Open ranges ("-",
+// "1-", "-1024") and port 0 are valid nmap syntax and stay allowed.
 func validPortSpec(s string) bool {
 	if s == "" {
 		return false
 	}
 	for _, r := range s {
 		if (r < '0' || r > '9') && r != ',' && r != '-' {
+			return false
+		}
+	}
+	for _, part := range strings.Split(s, ",") {
+		lo, hi, _ := strings.Cut(part, "-")
+		start, end := 0, 65535
+		var err error
+		if lo != "" {
+			if start, err = strconv.Atoi(lo); err != nil || start > 65535 {
+				return false
+			}
+		}
+		if hi != "" {
+			if end, err = strconv.Atoi(hi); err != nil || end > 65535 {
+				return false
+			}
+		}
+		if start > end {
 			return false
 		}
 	}
