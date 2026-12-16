@@ -75,5 +75,5 @@ func buildSubfinderArgs(target, proxy string) []string {
 }
 
 func buildDnsxArgs(resolver string) []string {
-	return []string{"-duc", "-silent", "-json", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-resp", "-r", resolver}
+	return []string{"-duc", "-silent", "-json", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-r", resolver}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,7 +49,7 @@ func buildArgs(target, resolver, proxy string) []string {
 		"-status-code", "-favicon", "-asn", "-title", "-web-server", "-irr", "-tech-detect",
 		"-ip", "-cname", "-location", "-tls-grab", "-cdn", "-probe", "-json",
 		"-follow-redirects", "-timeout", "10", "-threads", "100", "-silent",
-		"-rstr", "4194304",
+		"-rstr", strconv.Itoa(maxResponseRead),
 		"-r", resolver,
 	}
 	if proxy != "" {

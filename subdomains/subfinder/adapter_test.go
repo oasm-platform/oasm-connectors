@@ -175,7 +175,7 @@ func TestExecute_PassesProxyAndResolver(t *testing.T) {
 	if got := readArgs(t, subArgs); !slices.Equal(got, []string{"-duc", "-silent", "-d", "example.com", "-proxy", "http://u:p@proxy:3128"}) {
 		t.Errorf("subfinder argv = %v", got)
 	}
-	wantDnsx := []string{"-duc", "-silent", "-json", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-resp", "-r"}
+	wantDnsx := []string{"-duc", "-silent", "-json", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-r"}
 	got := readArgs(t, dnsxArgs)
 	// The forwarder address is the bound one (port 0 here, 5353 in production).
 	if len(got) != len(wantDnsx)+1 || !slices.Equal(got[:len(wantDnsx)], wantDnsx) || !strings.HasPrefix(got[len(got)-1], "127.0.0.1:") {
