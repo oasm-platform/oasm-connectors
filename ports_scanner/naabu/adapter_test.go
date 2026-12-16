@@ -207,8 +207,8 @@ func TestExecute_ArgvConnectScanJSONAndForwarder(t *testing.T) {
 			t.Errorf("%s = %q, argv %v", want[0], v, got)
 		}
 	}
-	if !slices.Contains(got, "-json") || !slices.Contains(got, "-silent") {
-		t.Errorf("-json and -silent required: %v", got)
+	if !slices.Contains(got, "-json") || !slices.Contains(got, "-silent") || !slices.Contains(got, "-duc") {
+		t.Errorf("-json, -silent and -duc required: %v", got)
 	}
 	// The resolver is the bound forwarder (port 0 here, 5353 in production).
 	if v, ok := flagValue(got, "-r"); !ok || !strings.HasPrefix(v, "127.0.0.1:") {
@@ -303,12 +303,31 @@ func TestValidate_Config(t *testing.T) {
 		`{"topPorts":"50"}`:           false,
 		`{"ports":"80;rm -rf"}`:       false,
 		`{"ports":"-iL /etc/passwd"}`: false,
+		`{"ports":"65535"}`:           true,
+		`{"ports":"80-80"}`:           true,
+		`{"ports":"99999"}`:           false,
+		`{"ports":"0"}`:               false,
+		`{"ports":"100-1"}`:           false,
+		`{"ports":"22,0-80"}`:         false,
+		`{"ports":"1-65536"}`:         false,
+		`{"ports":"080"}`:             true,
 	} {
 		t.Setenv("OASM_CONFIG", cfg)
 		err := (Adapter{}).Validate(context.Background(), in)
 		if (err == nil) != ok {
 			t.Errorf("config %s: err = %v, want ok=%v", cfg, err, ok)
 		}
+	}
+}
+
+// SingleHost keeps IPv6 literals bracketed; naabu -host rejects the brackets.
+func TestBuildArgs_IPv6HostUnbracketed(t *testing.T) {
+	args, err := buildArgs("[2001:db8::1]", "127.0.0.1:5353", &naabuConfig{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := flagValue(args, "-host"); v != "2001:db8::1" {
+		t.Errorf("-host = %q, argv %v", v, args)
 	}
 }
 

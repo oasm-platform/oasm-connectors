@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,7 +29,7 @@ type naabuLine struct {
 func (c *naabuConfig) validate() error {
 	if c.Ports != "" {
 		if !validPortSpec(c.Ports) {
-			return fmt.Errorf("invalid ports %q (digits, commas and hyphens only)", c.Ports)
+			return fmt.Errorf("invalid ports %q (comma list of ports or ranges, 1-65535)", c.Ports)
 		}
 		return nil
 	}
@@ -44,13 +45,33 @@ func (c *naabuConfig) validate() error {
 // keeps a hostile spec from smuggling a flag into the naabu command line.
 var portSpec = regexp.MustCompile(`^\d+(-\d+)?(,\d+(-\d+)?)*$`)
 
-func validPortSpec(s string) bool { return portSpec.MatchString(s) }
+// validPortSpec also range-checks each part: naabu exits non-zero on an
+// out-of-range port, which would surface as a retryable failure instead of a
+// config error.
+func validPortSpec(s string) bool {
+	if !portSpec.MatchString(s) {
+		return false
+	}
+	for _, part := range strings.Split(s, ",") {
+		lo, hi, isRange := strings.Cut(part, "-")
+		start, _ := strconv.Atoi(lo)
+		end := start
+		if isRange {
+			end, _ = strconv.Atoi(hi)
+		}
+		if start < 1 || end > 65535 || start > end {
+			return false
+		}
+	}
+	return true
+}
 
 // buildArgs is the naabu command line: CONNECT scan (the container has no raw
 // sockets), JSON lines out, DNS through the local forwarder, and the worker's
 // SOCKS5 proxy when one is configured.
 func buildArgs(target, resolver string, cfg *naabuConfig, allProxy string) ([]string, error) {
-	args := []string{"-host", target, "-s", "c", "-json", "-silent", "-r", resolver}
+	// SingleHost keeps IPv6 literals bracketed; naabu -host rejects brackets.
+	args := []string{"-duc", "-host", strings.Trim(target, "[]"), "-s", "c", "-json", "-silent", "-r", resolver}
 	if cfg.Ports != "" {
 		args = append(args, "-p", cfg.Ports)
 	} else {
