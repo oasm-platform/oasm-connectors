@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -104,6 +105,10 @@ func singleHost(s string) string {
 		if _, err := strconv.Atoi(p); err != nil {
 			return ""
 		}
+		// SplitHostPort drops the brackets of "[v6]:port"; validHost wants them.
+		if strings.Contains(h, ":") {
+			h = "[" + h + "]"
+		}
 		s = h
 	}
 	if !validHost(s) {
@@ -112,13 +117,26 @@ func singleHost(s string) string {
 	return s
 }
 
+// asn matches an autonomous system number, which httpx and naabu expand to
+// every prefix the AS announces.
+var asn = regexp.MustCompile(`(?i)^AS\d+$`)
+
+// ipv4Range matches IPv4 range forms, including nmap's octet ranges
+// ("10.0.0.1-50", "10.0.0.1-10.0.0.50", "10.0-1.0-255.1", "10.0.0.1-").
+// Hyphenated hostnames never match: a real DNS name has a non-numeric TLD.
+var ipv4Range = regexp.MustCompile(`^[\d.]*-[\d.-]*$`)
+
 // validHost accepts a hostname, IPv4 literal or bracketed IPv6 literal —
-// never a range (/ * , - ?) or list.
+// never a range (/ * , ? or IPv4 a-b), ASN or list.
 func validHost(h string) bool {
 	if h == "" || len(h) > 255 {
 		return false
 	}
-	if strings.ContainsAny(h, "/*?,; \t\n\r") || strings.Contains(h, "..") {
+	// "+" never appears in a hostname, and mapcidr's IsASN accepts "AS+13335".
+	if strings.ContainsAny(h, "/*?,;+ \t\n\r") || strings.Contains(h, "..") {
+		return false
+	}
+	if asn.MatchString(h) || ipv4Range.MatchString(h) {
 		return false
 	}
 	if strings.Contains(h, ":") {

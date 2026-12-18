@@ -2,11 +2,14 @@ go 1.26.0
 
 use (
 	.
+	./http_probe/httpx
+	./ports_scanner/naabu
 	./ports_scanner/nmap
 	./ports_scanner/rustscan
 	./sca/trivy
 	./sdk
 	./secrets/gitleaks
+	./subdomains/subfinder
 	./url_discovery/arjun
 	./url_discovery/dirsearch
 	./url_discovery/ffuf

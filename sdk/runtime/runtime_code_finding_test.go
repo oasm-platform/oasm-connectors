@@ -43,3 +43,13 @@ func TestToProtoFindingHostFindingLeavesCodeFieldsEmpty(t *testing.T) {
 		t.Fatalf("host finding gained code fields: %+v", got)
 	}
 }
+
+// TestToProtoFindingCarriesData guards the category-specific JSON result on
+// the wire.
+func TestToProtoFindingCarriesData(t *testing.T) {
+	const data = `{"value":"a.example.com","dnsRecords":{"A":["1.2.3.4"]}}`
+	got := toProtoFinding(connector.Finding{Name: "a.example.com", Severity: "info", Data: data})
+	if got.GetData() != data {
+		t.Fatalf("Data lost in mapping: %q", got.GetData())
+	}
+}

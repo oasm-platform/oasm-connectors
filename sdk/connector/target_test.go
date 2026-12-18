@@ -70,6 +70,25 @@ func TestSingleHost(t *testing.T) {
 		{in: "a.com,b.com", wantErr: "invalid target"},
 		{in: "*.example.com", wantErr: "invalid target"},
 		{in: "", wantErr: "target required"},
+		// ASNs expand to every prefix of the AS in httpx/naabu.
+		{in: "AS13335", wantErr: "invalid target"},
+		{in: "as13335", wantErr: "invalid target"},
+		{in: "https://AS13335", wantErr: "invalid target"},
+		// IPv4 range forms (nmap/naabu expand them).
+		{in: "10.0.0.1-50", wantErr: "invalid target"},
+		{in: "10.0.0.1-10.0.0.50", wantErr: "invalid target"},
+		{in: "10.0.0.1-50:80", wantErr: "invalid target"},
+		// nmap octet ranges and open-ended ranges.
+		{in: "10.0-1.0-255.1", wantErr: "invalid target"},
+		{in: "10.0.0-255.1-2", wantErr: "invalid target"},
+		{in: "10.0.0.1-", wantErr: "invalid target"},
+		// Atoi in mapcidr's IsASN accepts a sign.
+		{in: "AS+13335", wantErr: "invalid target"},
+		{in: "[2001:db8::1]:443", want: "[2001:db8::1]"},
+		{in: "https://[2001:db8::1]:8443/", want: "[2001:db8::1]"},
+		{in: "my-host.example.com", want: "my-host.example.com"},
+		{in: "10-0-0-1.example.com", want: "10-0-0-1.example.com"},
+		{in: "as13335.example.com", want: "as13335.example.com"},
 	}
 	for _, c := range cases {
 		got, err := SingleHost(map[string]any{"target": c.in})

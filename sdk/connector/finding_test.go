@@ -80,3 +80,21 @@ func TestFindingValidateAllSeverities(t *testing.T) {
 		}
 	}
 }
+
+func TestFindingValidateRejectsInvalidData(t *testing.T) {
+	base := Finding{Name: "a", Severity: "info"}
+
+	bad := base
+	bad.Data = "{"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("Data \"{\" must be rejected")
+	}
+
+	for _, data := range []string{"", `{"value":"a"}`} {
+		ok := base
+		ok.Data = data
+		if err := ok.Validate(); err != nil {
+			t.Errorf("Data %q should pass: %v", data, err)
+		}
+	}
+}

@@ -643,6 +643,51 @@ func TestAgentToolRoundTripsYamlToJson(t *testing.T) {
 	}
 }
 
+// TestPreinstalledRoundTripsYamlToJson proves preinstalled:true survives
+// yaml->json while false is omitted.
+func TestPreinstalledRoundTripsYamlToJson(t *testing.T) {
+	build := func(src string) (*Manifest, map[string]any) {
+		root := t.TempDir()
+		p := writeManifest(t, filepath.Join(root, "vulnerabilities", "nuclei"), src)
+		m, err := loadManifest(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(root, "manifest.json")
+		if err := run(root, out); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Connectors []map[string]any `json:"connectors"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Connectors) != 1 {
+			t.Fatalf("expected 1 connector, got %d", len(doc.Connectors))
+		}
+		return m, doc.Connectors[0]
+	}
+
+	flagged := strings.Replace(validYAML, "pricingTier: [free]", "pricingTier: [free]\npreinstalled: true", 1)
+	m, c := build(flagged)
+	if !m.Preinstalled {
+		t.Fatalf("Preinstalled not parsed: %+v", m)
+	}
+	if v, ok := c["preinstalled"].(bool); !ok || !v {
+		t.Fatalf("expected preinstalled:true in json, got %v", c)
+	}
+
+	_, c = build(validYAML)
+	if _, present := c["preinstalled"]; present {
+		t.Fatalf("expected no preinstalled key when false, got %v", c)
+	}
+}
+
 // loadYAML writes src as a manifest and runs the CLI's strict load + validate.
 func loadYAML(t *testing.T, src string) (*Manifest, error) {
 	t.Helper()

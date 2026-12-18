@@ -18,10 +18,13 @@ updates:
   - package-ecosystem: gomod
     directories:
       - /sdk
+      - /http_probe/httpx
+      - /ports_scanner/naabu
       - /ports_scanner/nmap
       - /ports_scanner/rustscan
       - /sca/trivy
       - /secrets/gitleaks
+      - /subdomains/subfinder
       - /url_discovery/arjun
       - /url_discovery/dirsearch
       - /url_discovery/ffuf
@@ -55,9 +58,12 @@ updates:
   # what else has to move with the tag — read that note before merging.
   - package-ecosystem: docker
     directories:
+      - /http_probe/httpx
+      - /ports_scanner/naabu
       - /ports_scanner/rustscan
       - /sca/trivy
       - /secrets/gitleaks
+      - /subdomains/subfinder
       - /url_discovery/arjun
       - /url_discovery/dirsearch
       - /url_discovery/ffuf

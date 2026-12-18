@@ -1,0 +1,33 @@
+name: httpx - HTTP Probe
+slug: httpx
+version: 1.9.0
+image: ghcr.io/oasm-platform/connector-httpx:1.9.0
+author: 'oasm'
+pricingTier: [free]
+homepage: 'https://github.com/projectdiscovery/httpx'
+repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
+supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
+shortDescription: 'Fast HTTP probing with technology, TLS and CDN detection'
+description: 'Probes one host:port service with httpx (ProjectDiscovery) and streams one finding per response with status code, title, web server, detected technologies, IPs, CNAMEs, redirect chain, favicon hash, TLS certificate data and CDN detection. Failed probes are reported too, flagged failed.'
+capabilities:
+  - name: http_probe
+    targetTypes: [domain, ip, cidr]
+    inputs: [service]
+    produces: [web]
+    inputsSchema:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: string
+          title: Service
+          description: 'Service to probe as host:port. A bare host is probed on the default HTTP and HTTPS ports. Lists, ranges and wildcards are rejected.'
+          examples: ['example.com:443', '203.0.113.10:8080']
+          ui:placeholder: 'example.com:443'
+      additionalProperties: false
+agentTool: true
+preinstalled: true
+resourceDefaults:
+  cpu: 500m
+  memory: 512Mi
+  timeoutSeconds: 600

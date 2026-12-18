@@ -610,6 +610,7 @@ func toProtoFinding(f connector.Finding) *pb.Finding {
 		InstalledVersion: f.InstalledVersion,
 		FixedVersion:     f.FixedVersion,
 		Fingerprint:      f.Fingerprint,
+		Data:             f.Data,
 	}
 	if !f.Timestamp.IsZero() {
 		out.Timestamp = timestamppb.New(f.Timestamp)
