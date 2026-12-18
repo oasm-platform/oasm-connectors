@@ -6,7 +6,7 @@ WORKDIR /src
 # pinned and built from source; the adapter reads its -json output, so re-check
 # testdata/fake-naabu against real output when bumping.
 RUN apk add --no-cache build-base libpcap-dev
-RUN GOWORK=off CGO_ENABLED=1 GOBIN=/out go install -trimpath github.com/projectdiscovery/naabu/v2/cmd/naabu@v2.6.1
+RUN GOWORK=off CGO_ENABLED=1 GOBIN=/out go install -trimpath github.com/projectdiscovery/naabu/v2/cmd/naabu@v2.8.0
 COPY sdk/go.mod sdk/go.sum sdk/
 COPY ports_scanner/naabu/go.mod ports_scanner/naabu/go.sum ports_scanner/naabu/
 RUN cd ports_scanner/naabu && GOWORK=off go mod download

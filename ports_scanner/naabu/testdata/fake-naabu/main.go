@@ -7,7 +7,7 @@ import (
 )
 
 // fake-naabu mimics `naabu -json -silent`: one JSON object per open port.
-// Field names mirror real naabu v2.6.1 -json output.
+// Field names mirror real naabu v2.8.0 -json output.
 func main() {
 	if f := os.Getenv("FAKE_NAABU_ARGS_FILE"); f != "" {
 		raw, _ := json.Marshal(os.Args[1:])
