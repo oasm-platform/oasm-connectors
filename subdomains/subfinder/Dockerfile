@@ -4,7 +4,7 @@ WORKDIR /src
 # subfinder and dnsx are pinned and built from source (static, multi-arch).
 # dnsx v1.2.3 prints the JSON shape the adapter parses; re-check testdata/fake-dnsx
 # against real output when bumping it.
-RUN GOWORK=off CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/projectdiscovery/subfinder/v2/cmd/subfinder@v2.14.0
+RUN GOWORK=off CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/projectdiscovery/subfinder/v2/cmd/subfinder@v2.17.0
 RUN GOWORK=off CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/projectdiscovery/dnsx/cmd/dnsx@v1.2.3
 COPY sdk/go.mod sdk/go.sum sdk/
 COPY subdomains/subfinder/go.mod subdomains/subfinder/go.sum subdomains/subfinder/

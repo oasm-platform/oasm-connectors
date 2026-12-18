@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T07:10:00.604063211Z",
+  "generatedAt": "2026-12-18T17:03:39.3767361Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -1956,8 +1956,8 @@
     {
       "name": "Subfinder - Subdomain Discovery",
       "slug": "subfinder",
-      "version": "2.14.0",
-      "image": "ghcr.io/oasm-platform/connector-subfinder:2.14.0",
+      "version": "2.17.0",
+      "image": "ghcr.io/oasm-platform/connector-subfinder:2.17.0",
       "author": "oasm",
       "pricingTier": [
         "free"
