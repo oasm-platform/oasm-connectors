@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T07:10:00.604063211Z",
+  "generatedAt": "2026-12-18T17:45:56.1133643Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -2898,8 +2898,8 @@
     {
       "name": "naabu - Port Scanner",
       "slug": "naabu",
-      "version": "2.6.1",
-      "image": "ghcr.io/oasm-platform/connector-naabu:2.6.1",
+      "version": "2.8.0",
+      "image": "ghcr.io/oasm-platform/connector-naabu:2.8.0",
       "author": "oasm",
       "pricingTier": [
         "free"

@@ -1,7 +1,7 @@
 name: naabu - Port Scanner
 slug: naabu
-version: 2.6.1
-image: ghcr.io/oasm-platform/connector-naabu:2.6.1
+version: 2.8.0
+image: ghcr.io/oasm-platform/connector-naabu:2.8.0
 author: 'oasm'
 pricingTier: [free]
 homepage: 'https://github.com/projectdiscovery/naabu'
