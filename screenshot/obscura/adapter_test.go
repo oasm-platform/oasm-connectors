@@ -60,7 +60,7 @@ func buildFake(t *testing.T) {
 func passFakeEnv(t *testing.T) {
 	t.Helper()
 	prev := passEnv
-	passEnv = append(append([]string{}, prev...), "FAKE_MODE", "FAKE_ARGS_FILE", "FAKE_ENV_FILE")
+	passEnv = append(append([]string{}, prev...), "FAKE_MODE", "FAKE_ARGS_FILE", "FAKE_ENV_FILE", "FAKE_SPAWN_CHILD")
 	t.Cleanup(func() { passEnv = prev })
 }
 

@@ -129,6 +129,8 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	cmd := exec.CommandContext(runCtx, envOr("OBSCURA_BIN", "/obscura"), buildArgs(readyFile, relayAddr)...)
 	cmd.Env = buildEnv(os.Environ(), token)
 	cmd.WaitDelay = 2 * time.Second
+	setProcessGroup(cmd)
+	cmd.Cancel = func() error { return killGroup(cmd) }
 	stderr := connector.NewTailWriter(2048)
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
@@ -136,7 +138,9 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
-	defer func() { _ = cmd.Process.Kill(); <-exited }()
+	// The group, not just obscura: a descendant must not survive into the
+	// next job in this container. Also after obscura itself exited.
+	defer func() { _ = killGroup(cmd); <-exited }()
 
 	shot, pageErr, err := render(runCtx, readyFile, exited, token, target)
 	if ctx.Err() != nil {

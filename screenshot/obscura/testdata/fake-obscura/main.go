@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +27,15 @@ import (
 // the CDP calls the adapter makes on /devtools/browser. Error texts are
 // copied from obscura 0.2.9 (see the task report for the captured originals).
 func main() {
+	if os.Getenv("FAKE_IS_CHILD") != "" {
+		select {} // a descendant that would outlive obscura
+	}
+	if f := os.Getenv("FAKE_SPAWN_CHILD"); f != "" {
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), "FAKE_IS_CHILD=1")
+		must(child.Start())
+		must(os.WriteFile(f, []byte(strconv.Itoa(child.Process.Pid)), 0o644))
+	}
 	args := os.Args[1:]
 	if f := os.Getenv("FAKE_ARGS_FILE"); f != "" {
 		raw, _ := json.Marshal(args)
@@ -35,7 +46,7 @@ func main() {
 		must(os.WriteFile(f, raw, 0o644))
 	}
 	mode := os.Getenv("FAKE_MODE")
-	if mode == "nostart" {
+	if mode == "nostart" || mode == "nostart-after-spawn" {
 		fmt.Fprintln(os.Stderr, "Error: Font directory does not exist or is not a directory: /fonts")
 		os.Exit(1)
 	}
