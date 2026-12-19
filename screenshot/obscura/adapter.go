@@ -264,8 +264,8 @@ func cdpToken() (string, error) {
 }
 
 // proxyFailure explains a page failure caused by the egress proxy, or
-// returns "". The primary signal is the relay's own record for the target's
-// host:port. The fallback is obscura's main-document error from
+// returns "". The primary signal is the relay's record of the first CONNECT
+// to the target's host:port (the main document). The fallback is obscura's main-document error from
 // Page.navigate ("... error connecting to socks proxy: SOCKS error: ..."),
 // which also covers a redirect to a refused host. Subresource failures never
 // reach it: a page whose image the proxy refused but which then times out is

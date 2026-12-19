@@ -286,8 +286,8 @@ func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
 }
 
 // Once the main document came through the proxy, a later proxy refusal
-// (another host's subresource) followed by a navigation timeout is the
-// page's failure, not the proxy's.
+// (another host's subresource, or a second connection to the same origin)
+// followed by a navigation timeout is the page's failure, not the proxy's.
 func TestAdapter_LaterProxyRefusalThenTimeoutGivesEmptyPayload(t *testing.T) {
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
 	defer site.Close()
@@ -299,6 +299,7 @@ func TestAdapter_LaterProxyRefusalThenTimeoutGivesEmptyPayload(t *testing.T) {
 		allow func(seen int, addr string) bool
 	}{
 		{"subresource-refused-navtimeout", func(_ int, addr string) bool { return addr == siteAddr }},
+		{"same-origin-refused-navtimeout", func(seen int, addr string) bool { return addr == siteAddr && seen == 1 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.mode, func(t *testing.T) {

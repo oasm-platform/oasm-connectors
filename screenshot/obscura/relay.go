@@ -35,7 +35,8 @@ type relay struct {
 
 	mu       sync.Mutex
 	conns    map[net.Conn]struct{}
-	failures map[string]error // CONNECT destination -> upstream error
+	dialed   map[string]bool  // CONNECT destinations seen so far
+	failures map[string]error // destination -> error of its first CONNECT
 	closed   bool
 	wg       sync.WaitGroup
 }
@@ -54,7 +55,7 @@ func startRelay(upstream *url.URL) (*relay, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &relay{ln: ln, upstream: cd, ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}, failures: map[string]error{}}
+	r := &relay{ln: ln, upstream: cd, ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}, dialed: map[string]bool{}, failures: map[string]error{}}
 	r.wg.Add(1)
 	go r.serve()
 	return r, nil
@@ -62,8 +63,10 @@ func startRelay(upstream *url.URL) (*relay, error) {
 
 func (r *relay) addr() string { return r.ln.Addr().String() }
 
-// failure returns the upstream error recorded for a CONNECT to addr
-// (host:port as obscura sent it), or nil.
+// failure returns the upstream error of the first CONNECT to addr (host:port
+// as obscura sent it), or nil. Only the first counts: for the target that is
+// the main document, and a later same-origin connection the proxy refuses
+// after the document loaded does not make a page timeout a proxy failure.
 func (r *relay) failure(addr string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -139,13 +142,19 @@ func (r *relay) handle(c net.Conn) {
 		}
 		return
 	}
+	r.mu.Lock()
+	first := !r.dialed[dest]
+	r.dialed[dest] = true
+	r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(r.ctx, handshakeTimeout)
 	up, err := r.upstream.DialContext(ctx, "tcp", dest)
 	cancel()
 	if err != nil {
-		r.mu.Lock()
-		r.failures[dest] = err
-		r.mu.Unlock()
+		if first {
+			r.mu.Lock()
+			r.failures[dest] = err
+			r.mu.Unlock()
+		}
 		reply(c, repGeneralFailure)
 		return
 	}
