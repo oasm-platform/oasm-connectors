@@ -21,7 +21,8 @@
 # when they are the thing that moved.
 #
 # Output (stdout, `$GITHUB_OUTPUT` syntax):
-#   matrix      {"include":[{dir,slug,version,tag},...]}  connectors to build
+#   matrix      {"include":[{dir,slug,version,tag,image},...]}  connectors to
+#               build; image is the GHCR repository name (connector-obscura)
 #   test_dirs   newline-separated Go module directories to run `go test` in
 #   has_build   true when matrix is non-empty
 #   has_test    true when test_dirs is non-empty
@@ -226,6 +227,21 @@ manifest_field() { # dir field
   sed -n "s/^$2:[[:space:]]*//p" "$1/manifest.yaml" | sed -n '1s/[[:space:]]*$//p'
 }
 
+# image_name prints the repository name of the manifest's `image:`
+# (ghcr.io/oasm-platform/connector-obscura:0.2.9 -> connector-obscura), which
+# is what the image is published as. It can differ from the slug: the
+# screenshot connector keeps slug `screenshot` and ships connector-obscura.
+# Falls back to connector-<slug> when the manifest has no image.
+image_name() { # dir slug
+  local ref name
+  ref="$(manifest_field "$1" image)"
+  ref="${ref%\"}" ref="${ref#\"}" ref="${ref%\'}" ref="${ref#\'}"
+  ref="${ref%%@*}"
+  name="${ref##*/}"
+  name="${name%%:*}"
+  printf '%s' "${name:-connector-$2}"
+}
+
 json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 
 # --- select --------------------------------------------------------------
@@ -375,9 +391,9 @@ for d in "${build_dirs[@]}"; do
     log "warning: skipping $d — manifest.yaml has no slug/version"
     continue
   fi
-  entry="$(printf '{"dir":"%s","slug":"%s","version":"%s","tag":"%s"}' \
+  entry="$(printf '{"dir":"%s","slug":"%s","version":"%s","tag":"%s","image":"%s"}' \
     "$(json_escape "$d")" "$(json_escape "$slug")" "$(json_escape "$version")" \
-    "$(json_escape "${TAG_OVERRIDE:-$version}")")"
+    "$(json_escape "${TAG_OVERRIDE:-$version}")" "$(json_escape "$(image_name "$d" "$slug")")")"
   if [ -z "$entries" ]; then entries="$entry"; else entries="$entries, $entry"; fi
 done
 
@@ -419,8 +435,8 @@ write_summary() {
         slug="$(manifest_field "$d" slug)"
         version="$(manifest_field "$d" version)"
         if [ -z "$slug" ] || [ -z "$version" ]; then continue; fi
-        printf '| `%s` | `%s` | `connector-%s:%s` |\n' \
-          "$slug" "$d" "$slug" "${TAG_OVERRIDE:-$version}"
+        printf '| `%s` | `%s` | `%s:%s` |\n' \
+          "$slug" "$d" "$(image_name "$d" "$slug")" "${TAG_OVERRIDE:-$version}"
       done
       printf '\n'
     fi

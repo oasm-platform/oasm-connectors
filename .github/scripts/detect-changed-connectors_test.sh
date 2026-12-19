@@ -197,7 +197,10 @@ detect_between() { detect --root "$REPO" --base "$BASE_SHA" --head HEAD; }
 test_dirs() { printf '%s\n' "$TEST_DIRS" | sed '/^$/d' | LC_ALL=C sort | tr '\n' ' '; }
 stderr() { cat "$ERR"; }
 
-entry() { printf '{"dir":"%s","slug":"%s","version":"%s","tag":"%s"}' "$1" "$2" "$3" "${4:-$3}"; }
+entry() { # dir slug version [tag] [image name]
+  printf '{"dir":"%s","slug":"%s","version":"%s","tag":"%s","image":"%s"}' \
+    "$1" "$2" "$3" "${4:-$3}" "${5:-connector-$2}"
+}
 
 matrix_of() {
   local out="" sep="" e
@@ -308,6 +311,19 @@ git -C "$REPO" add -A
 git -C "$REPO" commit -qm "openvas: first cut"
 detect_between
 check "matrix" "$(matrix_of "$(entry vulnerabilities/openvas openvas 22.4.0)")" "$MATRIX"
+
+start "the image name comes from the manifest image, not the slug"
+new_repo
+write_connector "screenshot/obscura" "screenshot" "0.2.9"
+printf 'name: Screenshot\nslug: screenshot\nversion: 0.2.9\nimage: ghcr.io/oasm-platform/connector-obscura:0.2.9\n' \
+  >"$REPO/screenshot/obscura/manifest.yaml"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "screenshot: obscura connector"
+SUMMARY="$TMPROOT/summary-image.md"
+: >"$SUMMARY"
+GITHUB_STEP_SUMMARY="$SUMMARY" detect_between
+check "matrix" "$(matrix_of "$(entry screenshot/obscura screenshot 0.2.9 0.2.9 connector-obscura)")" "$MATRIX"
+check_contains "summary names the published image" "$(cat "$SUMMARY")" '`connector-obscura:0.2.9`'
 
 start "a deleted connector is reported, not built"
 new_repo

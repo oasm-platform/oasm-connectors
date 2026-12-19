@@ -177,6 +177,7 @@ jobs:
     with:
       dir: ${{ matrix.dir }}
       slug: ${{ matrix.slug }}
+      image: ${{ matrix.image }}
       tag: ${{ matrix.tag }}
       push: false
       fail_on: 'NONE'
@@ -194,6 +195,7 @@ jobs:
     with:
       dir: ${{ matrix.dir }}
       slug: ${{ matrix.slug }}
+      image: ${{ matrix.image }}
       tag: ${{ matrix.tag }}
       # Dispatch input wins, then the CONNECTOR_SCAN_GATE repository variable,
       # so the policy can be tuned in repo settings without editing this file.
