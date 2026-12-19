@@ -29,5 +29,5 @@ agentTool: false
 preinstalled: true
 resourceDefaults:
   cpu: 500m
-  memory: 256Mi
+  memory: 512Mi
   timeoutSeconds: 60
