@@ -305,7 +305,8 @@ func proxyFailure(target, pageErr string, rl *relay) string {
 	return ""
 }
 
-// targetAddr is the host:port obscura asks the proxy for.
+// targetAddr is the host:port obscura asks the proxy for (it lowercases the
+// host).
 func targetAddr(target string) string {
 	u, err := url.Parse(target)
 	if err != nil {
@@ -318,7 +319,7 @@ func targetAddr(target string) string {
 			port = "443"
 		}
 	}
-	return net.JoinHostPort(u.Hostname(), port)
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
 func emit(ctx context.Context, out chan<- connector.Finding, target, screenshot string) error {

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,14 +64,14 @@ func startRelay(upstream *url.URL) (*relay, error) {
 
 func (r *relay) addr() string { return r.ln.Addr().String() }
 
-// failure returns the upstream error of the first CONNECT to addr (host:port
-// as obscura sent it), or nil. Only the first counts: for the target that is
+// failure returns the upstream error of the first CONNECT to addr (host:port,
+// any case), or nil. Only the first counts: for the target that is
 // the main document, and a later same-origin connection the proxy refuses
 // after the document loaded does not make a page timeout a proxy failure.
 func (r *relay) failure(addr string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.failures[addr]
+	return r.failures[strings.ToLower(addr)]
 }
 
 // close stops the listener and every relayed connection, and waits for the
@@ -142,9 +143,11 @@ func (r *relay) handle(c net.Conn) {
 		}
 		return
 	}
+	// Host names are case-insensitive; the record is keyed lowercase.
+	key := strings.ToLower(dest)
 	r.mu.Lock()
-	first := !r.dialed[dest]
-	r.dialed[dest] = true
+	first := !r.dialed[key]
+	r.dialed[key] = true
 	r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(r.ctx, handshakeTimeout)
 	up, err := r.upstream.DialContext(ctx, "tcp", dest)
@@ -152,7 +155,7 @@ func (r *relay) handle(c net.Conn) {
 	if err != nil {
 		if first {
 			r.mu.Lock()
-			r.failures[dest] = err
+			r.failures[key] = err
 			r.mu.Unlock()
 		}
 		reply(c, repGeneralFailure)

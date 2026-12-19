@@ -363,6 +363,17 @@ func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
 			}
 		}
 	})
+
+	// The proxy sees the lowercase name obscura asks for; the record must
+	// still match a target written in mixed case.
+	t.Run("mixed-case target host", func(t *testing.T) {
+		up := startUpstream(t, "oasm", "s3cret-token", func(string) bool { return false })
+		t.Setenv("ALL_PROXY", "socks5h://oasm:s3cret-token@"+up)
+		_, err := execute(t, "https://Example.COM/", "via-proxy-quiet")
+		if err == nil || !strings.HasPrefix(err.Error(), "retryable:") {
+			t.Fatalf("err = %v, want retryable", err)
+		}
+	})
 }
 
 // Once the main document came through the proxy, a later proxy refusal

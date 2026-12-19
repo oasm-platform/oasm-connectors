@@ -241,10 +241,16 @@ func fetchVia(proxyURL, target string) error {
 	port := tu.Port()
 	if port == "" {
 		port = "80"
+		if tu.Scheme == "https" {
+			port = "443"
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, err := d.(proxy.ContextDialer).DialContext(ctx, "tcp", net.JoinHostPort(tu.Hostname(), port))
+	// Like obscura (its URL parser lowercases the host), CONNECT asks for
+	// the lowercase name.
+	host := strings.ToLower(tu.Hostname())
+	c, err := d.(proxy.ContextDialer).DialContext(ctx, "tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		return err
 	}
