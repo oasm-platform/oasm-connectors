@@ -22,11 +22,11 @@ const handshakeTimeout = 10 * time.Second
 // relay is a credential-free SOCKS5 listener on loopback that forwards each
 // CONNECT to the worker egress proxy with the credentials from ALL_PROXY.
 //
-// It exists because `obscura fetch` only takes its proxy from --proxy (it
-// ignores OBSCURA_PROXY, which only `serve` reads), and the proxy credential
-// is the per-execution token: in argv it would show in `ps` and `docker top`.
-// It also lets the adapter attribute a failure to the proxy without parsing
-// obscura's wording.
+// `obscura serve` could read the proxy from OBSCURA_PROXY, but the proxy
+// credential is the per-execution token: obscura never sees it (not in argv,
+// where `ps` and `docker top` show it, nor in its environment), only this
+// loopback relay does. The relay also tells the adapter whether the proxy
+// refused the main document, without parsing obscura's wording.
 type relay struct {
 	ln       net.Listener
 	upstream proxy.ContextDialer
