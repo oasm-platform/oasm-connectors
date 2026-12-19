@@ -43,7 +43,8 @@ One finding per run, `Data` = `{"screenshot":"<base64 JPEG>","url":"<target>"}`.
 | Outcome | Result |
 |---------|--------|
 | Page rendered (any HTTP status, 404 included) | JPEG in `screenshot` |
-| Page did not load in 30 s, JS never yields, browser crashed or was OOM-killed on the page, no or invalid JPEG | `screenshot: ""`, job succeeds (same as the built-in tool) |
+| Page did not load in 30 s, JS never yields, no or invalid JPEG | `screenshot: ""`, job succeeds (same as the built-in tool) |
+| Browser exited or dropped the CDP connection before the screenshot (typically OOM-killed at the memory limit) | plain error `browser exited before the screenshot was taken (it may have run out of memory; raise the connector's memory limit)`, nothing emitted, not retried |
 | Egress proxy failure: proxy unreachable, credential refused, CONNECT refused | `retryable:` error, nothing emitted |
 | Browser did not start or CDP could not be driven before navigation | `retryable:` error, nothing emitted |
 | Invalid target | config error, not retried |
@@ -58,7 +59,7 @@ The worker proxy answers a policy denial, an unresolvable name, and an unreachab
 
 ## Memory
 
-A typical page peaks around 45 MiB. Very heavy pages can need far more (a 1.1 MB page with 5,000 styled rows and 200k JS objects peaked at ~490 MiB, with `fetch` too). The 512Mi default covers it (491 MiB peak, 1.9 s, no swap). A page beyond the limit gets obscura OOM-killed; the adapter survives and reports an empty screenshot.
+A typical page peaks around 45 MiB. Very heavy pages can need far more (a 1.1 MB page with 5,000 styled rows and 200k JS objects peaked at ~490 MiB, with `fetch` too). The 512Mi default covers it (491 MiB peak, 1.9 s, no swap). A page beyond the limit gets obscura OOM-killed; the adapter survives and fails the job with an error that says to raise the memory limit.
 
 ## Testing
 

@@ -200,7 +200,7 @@ func TestAdapter_JPEGPayload(t *testing.T) {
 
 func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
-	for _, mode := range []string{"navtimeout", "noshot", "badshot", "notjpeg", "dns", "socks-warn-navtimeout", "crash"} {
+	for _, mode := range []string{"navtimeout", "noshot", "badshot", "notjpeg", "dns", "socks-warn-navtimeout"} {
 		t.Run(mode, func(t *testing.T) {
 			fs, err := execute(t, "http://a.com", mode)
 			if err != nil {
@@ -228,6 +228,31 @@ func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 			t.Errorf("payload = %v, want empty screenshot", m)
 		}
 	})
+}
+
+// A browser that dies before the screenshot is taken (OOM-killed at the
+// memory limit, typically) is neither the page's fault nor transient: a plain
+// error that tells the operator what to change, and nothing emitted.
+func TestAdapter_BrowserGoneIsAPlainError(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	for _, mode := range []string{"crash", "crash-capture", "drop-capture"} {
+		t.Run(mode, func(t *testing.T) {
+			fs, err := execute(t, "http://a.com", mode)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			if strings.HasPrefix(err.Error(), "retryable:") {
+				t.Errorf("err = %v, want a plain error", err)
+			}
+			want := "browser exited before the screenshot was taken (it may have run out of memory; raise the connector's memory limit)"
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %v, want it to contain %q", err, want)
+			}
+			if len(fs) != 0 {
+				t.Errorf("must emit nothing, got %+v", fs)
+			}
+		})
+	}
 }
 
 func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {

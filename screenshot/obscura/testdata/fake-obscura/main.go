@@ -95,6 +95,15 @@ func (s *server) serve(ctx context.Context, c *websocket.Conn) {
 		if json.Unmarshal(data, &r) != nil {
 			return
 		}
+		if r.Method == "Page.captureScreenshot" {
+			switch s.mode {
+			case "crash-capture": // OOM-killed while rendering
+				os.Exit(137)
+			case "drop-capture": // the CDP connection drops, the process stays
+				_ = c.CloseNow()
+				return
+			}
+		}
 		result, cdpErr := s.handle(r)
 		reply := map[string]any{"id": r.ID}
 		if r.SessionID != "" {

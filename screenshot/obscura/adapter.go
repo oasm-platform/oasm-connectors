@@ -86,7 +86,9 @@ func targetURL(inputs map[string]any) (string, error) {
 // ScreenshotPayload. A page that cannot be rendered is the target's
 // condition, so it yields an empty screenshot (as the built-in tool does); a
 // failure of the egress proxy or of the browser itself is the platform's, so
-// it is a retryable error and nothing is emitted.
+// it is a retryable error and nothing is emitted. A browser that dies
+// mid-page (usually OOM-killed) is a plain error: a retry under the same
+// memory limit would die the same way.
 //
 // The page is captured over CDP from `obscura serve`, not with `obscura
 // fetch -s`: only serve takes --font-dir, and without the Noto fonts CJK text
@@ -148,6 +150,9 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return fmt.Errorf("retryable: screenshot: browser: %s", msg)
 	}
 	if pageErr != nil {
+		if errors.Is(pageErr, errBrowserGone) {
+			return fmt.Errorf("screenshot: %w", errBrowserGone)
+		}
 		if pe := proxyFailure(target, pageErr.Error(), rl); pe != "" {
 			return fmt.Errorf("retryable: screenshot: egress proxy failed for %s: %s", target, pe)
 		}
@@ -170,10 +175,15 @@ func render(ctx context.Context, readyFile string, exited <-chan struct{}, token
 	return capture(ctx, conn, target)
 }
 
+// errBrowserGone: obscura died or dropped the CDP connection mid-page. At the
+// memory limit the kernel OOM-kills it; retrying the same page under the same
+// limit fails the same way, so this is a plain error naming the fix.
+var errBrowserGone = errors.New("browser exited before the screenshot was taken (it may have run out of memory; raise the connector's memory limit)")
+
 // capture opens a page, navigates and takes the viewport as JPEG. err means
 // the browser could not be driven at all (a platform failure); pageErr means
 // the page did not load or render (the target's condition, unless the proxy
-// caused it).
+// caused it) or wraps errBrowserGone.
 func capture(ctx context.Context, c *cdpConn, target string) (shot string, pageErr, err error) {
 	var created struct {
 		TargetID string `json:"targetId"`
@@ -205,7 +215,7 @@ func capture(ctx context.Context, c *cdpConn, target string) (shot string, pageE
 		ErrorText string `json:"errorText"`
 	}
 	if err := c.call(navCtx, s, "Page.navigate", map[string]any{"url": target}, &nav); err != nil {
-		return "", err, nil
+		return "", pageFailure(navCtx, err), nil
 	}
 	if nav.ErrorText != "" {
 		return "", errors.New(nav.ErrorText), nil
@@ -214,9 +224,20 @@ func capture(ctx context.Context, c *cdpConn, target string) (shot string, pageE
 		Data string `json:"data"`
 	}
 	if err := c.call(ctx, s, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": jpegQuality}, &img); err != nil {
-		return "", err, nil
+		return "", pageFailure(ctx, err), nil
 	}
 	return img.Data, nil, nil
+}
+
+// pageFailure maps a failed page call. A lost connection while the call's
+// context was still live means the browser went away; a CDP error reply or
+// the call's own deadline is the page's failure.
+func pageFailure(ctx context.Context, err error) error {
+	var te *transportError
+	if errors.As(err, &te) && ctx.Err() == nil {
+		return fmt.Errorf("%w: %v", errBrowserGone, err)
+	}
+	return err
 }
 
 // waitReady polls for the ready file obscura writes once it listens.

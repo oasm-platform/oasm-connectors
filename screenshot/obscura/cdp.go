@@ -28,6 +28,13 @@ type cdpError struct {
 
 func (e *cdpError) Error() string { return e.Message }
 
+// transportError is a failed websocket read or write: the browser closed the
+// connection, died, or the call's context ended.
+type transportError struct{ err error }
+
+func (e *transportError) Error() string { return e.err.Error() }
+func (e *transportError) Unwrap() error { return e.err }
+
 func dialCDP(ctx context.Context, addr, path, token string) (*cdpConn, error) {
 	ws, _, err := websocket.Dial(ctx, "ws://"+addr+path, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + token}},
@@ -61,12 +68,12 @@ func (c *cdpConn) call(ctx context.Context, sessionID, method string, params, ou
 		return err
 	}
 	if err := c.ws.Write(ctx, websocket.MessageText, raw); err != nil {
-		return fmt.Errorf("%s: %w", method, err)
+		return &transportError{fmt.Errorf("%s: %w", method, err)}
 	}
 	for {
 		_, data, err := c.ws.Read(ctx)
 		if err != nil {
-			return fmt.Errorf("%s: %w", method, err)
+			return &transportError{fmt.Errorf("%s: %w", method, err)}
 		}
 		var reply struct {
 			ID     int             `json:"id"`
