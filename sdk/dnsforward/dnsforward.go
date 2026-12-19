@@ -3,7 +3,8 @@
 //
 // Connectors run on an internal Docker network where UDP/53 is unreachable and
 // the embedded resolver SERVFAILs external names; the egress proxy only offers
-// SOCKS5 CONNECT, so DNS has to travel over TCP.
+// SOCKS5 CONNECT, so DNS has to travel over TCP. Queries are pipelined over a
+// few persistent conns per resolver (pool.go) rather than one tunnel each.
 package dnsforward
 
 import (
@@ -21,17 +22,20 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+// maxInflight bounds concurrent queries (UDP and TCP together); a var so
+// tests can shrink it.
+var maxInflight = 256
+
 const (
+	// poolSize is the number of pipelined conns kept per resolver.
+	poolSize      = 4
 	defaultListen = "127.0.0.1:5353"
 	// attemptTimeout bounds dial plus exchange for one resolver.
 	attemptTimeout = 3 * time.Second
-	// maxInflight bounds concurrent queries (UDP and TCP together); each one
-	// opens its own SOCKS tunnel.
-	maxInflight = 256
-	headerLen   = 12
-	maxMsg      = 65535
-	tcBit       = 0x02 // TC flag, in the first flags byte
-	typeOPT     = 41
+	headerLen      = 12
+	maxMsg         = 65535
+	tcBit          = 0x02 // TC flag, in the first flags byte
+	typeOPT        = 41
 )
 
 // Config configures Start. Zero values fall back to the documented defaults.
@@ -77,11 +81,17 @@ func Start(ctx context.Context, cfg Config) (string, error) {
 		return "", fmt.Errorf("dnsforward: listen tcp: %w", err)
 	}
 
-	f := &forwarder{resolvers: cfg.Resolvers, dialer: dialer, sem: make(chan struct{}, maxInflight)}
+	f := &forwarder{sem: make(chan struct{}, maxInflight)}
+	for _, r := range cfg.Resolvers {
+		f.upstreams = append(f.upstreams, &upstream{addr: r, dialer: dialer})
+	}
 	go func() {
 		<-ctx.Done()
 		_ = pc.Close()
 		_ = ln.Close()
+		for _, u := range f.upstreams {
+			u.close()
+		}
 	}()
 	go f.serveUDP(ctx, pc)
 	go f.serveTCP(ctx, ln)
@@ -118,8 +128,7 @@ func newDialer(proxyURL string) (proxy.ContextDialer, error) {
 }
 
 type forwarder struct {
-	resolvers []string
-	dialer    proxy.ContextDialer
+	upstreams []*upstream
 	sem       chan struct{}
 }
 
@@ -130,8 +139,18 @@ func (f *forwarder) serveUDP(ctx context.Context, pc net.PacketConn) {
 		if err != nil {
 			return
 		}
+		// Take the slot before spawning so a flood cannot grow goroutines
+		// without bound. When full, drop: dns clients (dnsx/retryabledns)
+		// retry a lost datagram, while a SERVFAIL would be taken as the
+		// final answer for that name.
+		select {
+		case f.sem <- struct{}{}:
+		default:
+			continue
+		}
 		q := append([]byte(nil), buf[:n]...)
 		go func() {
+			defer func() { <-f.sem }()
 			resp := f.resolve(ctx, q)
 			if resp == nil {
 				return
@@ -160,7 +179,13 @@ func (f *forwarder) serveTCP(ctx context.Context, ln net.Listener) {
 				if err != nil {
 					return
 				}
+				select {
+				case f.sem <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
 				resp := f.resolve(ctx, q)
+				<-f.sem
 				if resp == nil {
 					return
 				}
@@ -174,40 +199,17 @@ func (f *forwarder) serveTCP(ctx context.Context, ln net.Listener) {
 
 // resolve returns the first upstream answer, or SERVFAIL so the client fails
 // fast instead of waiting out its own timeout. A query shorter than a DNS
-// header is garbage: nil, the caller drops it.
+// header is garbage: nil, the caller drops it. The caller holds a sem slot.
 func (f *forwarder) resolve(ctx context.Context, query []byte) []byte {
 	if len(query) < headerLen {
 		return nil
 	}
-	select {
-	case f.sem <- struct{}{}:
-		defer func() { <-f.sem }()
-	case <-ctx.Done():
-		return servfail(query)
-	}
-	for _, r := range f.resolvers {
-		resp, err := f.exchange(ctx, r, query)
-		if err == nil && resp[0] == query[0] && resp[1] == query[1] {
+	for _, u := range f.upstreams {
+		if resp, err := u.exchange(ctx, query); err == nil {
 			return resp
 		}
 	}
 	return servfail(query)
-}
-
-func (f *forwarder) exchange(ctx context.Context, resolver string, query []byte) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, attemptTimeout)
-	defer cancel()
-	conn, err := f.dialer.DialContext(ctx, "tcp", resolver)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	dl, _ := ctx.Deadline()
-	_ = conn.SetDeadline(dl)
-	if err := writeFrame(conn, query); err != nil {
-		return nil, err
-	}
-	return readFrame(conn)
 }
 
 func writeFrame(w io.Writer, msg []byte) error {
