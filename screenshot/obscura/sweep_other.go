@@ -3,4 +3,4 @@
 package main
 
 // The connector runs only in a Linux container.
-func killNamespace() {}
+func killNamespace(func() bool) {}

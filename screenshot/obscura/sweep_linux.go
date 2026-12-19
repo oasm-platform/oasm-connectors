@@ -15,7 +15,7 @@ import (
 // per container and the adapter starts no other helper, so nothing it needs
 // is running at this point. It re-checks PID 1 itself: kill(-1) anywhere else
 // would signal every process of the user.
-func killNamespace() {
+func killNamespace(stillCurrent func() bool) {
 	if os.Getpid() != 1 {
 		return
 	}
@@ -26,6 +26,11 @@ func killNamespace() {
 	// process stuck in the kernel must not hold up the next job.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
+		// A newer run's obscura is our child too: stop reaping once one
+		// has started, or its exit status would be stolen.
+		if !stillCurrent() {
+			return
+		}
 		pid, err := syscall.Wait4(-1, nil, syscall.WNOHANG, nil)
 		switch {
 		case err == syscall.ECHILD:

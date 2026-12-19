@@ -94,6 +94,7 @@ func targetURL(inputs map[string]any) (string, error) {
 // fetch -s`: only serve takes --font-dir, and without the Noto fonts CJK text
 // renders as boxes.
 func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- connector.Finding) error {
+	gen := runGen.Add(1)
 	target, err := targetURL(inputs)
 	if err != nil {
 		return err
@@ -141,7 +142,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	// The group, not just obscura: a descendant must not survive into the
 	// next job in this container. Also after obscura itself exited. Then, as
 	// PID 1, everything else too (a descendant may have left the group).
-	defer func() { _ = killGroup(cmd); <-exited; sweepAfterRun() }()
+	defer func() { _ = killGroup(cmd); <-exited; sweepAfterRun(gen) }()
 
 	shot, pageErr, err := render(runCtx, readyFile, exited, token, target)
 	if ctx.Err() != nil {
