@@ -70,15 +70,9 @@ func Start(ctx context.Context, cfg Config) (string, error) {
 		return "", err
 	}
 
-	pc, err := net.ListenPacket("udp", cfg.Listen)
+	pc, ln, err := listen(cfg.Listen)
 	if err != nil {
-		return "", fmt.Errorf("dnsforward: listen udp: %w", err)
-	}
-	// Reuse the UDP port for TCP so a ":0" listen address stays consistent.
-	ln, err := net.Listen("tcp", pc.LocalAddr().String())
-	if err != nil {
-		_ = pc.Close()
-		return "", fmt.Errorf("dnsforward: listen tcp: %w", err)
+		return "", err
 	}
 
 	f := &forwarder{sem: make(chan struct{}, maxInflight)}
@@ -96,6 +90,26 @@ func Start(ctx context.Context, cfg Config) (string, error) {
 	go f.serveUDP(ctx, pc)
 	go f.serveTCP(ctx, ln)
 	return pc.LocalAddr().String(), nil
+}
+
+// listen binds UDP and TCP on the same port. For port 0 the kernel picks the
+// UDP port, which may already be taken for TCP: pick again a few times.
+func listen(addr string) (net.PacketConn, net.Listener, error) {
+	_, port, _ := net.SplitHostPort(addr)
+	for try := 0; ; try++ {
+		pc, err := net.ListenPacket("udp", addr)
+		if err != nil {
+			return nil, nil, fmt.Errorf("dnsforward: listen udp: %w", err)
+		}
+		ln, err := net.Listen("tcp", pc.LocalAddr().String())
+		if err == nil {
+			return pc, ln, nil
+		}
+		_ = pc.Close()
+		if port != "0" || try == 9 {
+			return nil, nil, fmt.Errorf("dnsforward: listen tcp: %w", err)
+		}
+	}
 }
 
 func splitList(s string) []string {
