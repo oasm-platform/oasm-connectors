@@ -176,6 +176,14 @@ func (s *server) navigate(target string) (any, string) {
 		if err := fetchVia(s.proxyURL, target); err != nil {
 			return nil, netErr("error connecting to socks proxy: SOCKS error: " + err.Error())
 		}
+	case "subresource-refused-navtimeout":
+		// The main document loads through the proxy, then a script on
+		// another host is refused, and the page never fires load.
+		if err := fetchVia(s.proxyURL, target); err != nil {
+			return nil, netErr("error connecting to socks proxy: SOCKS error: " + err.Error())
+		}
+		_ = fetchVia(s.proxyURL, "http://cdn.example/a.js")
+		return nil, "Network error: navigation exceeded 30000ms deadline"
 	case "via-proxy-quiet":
 		// A future obscura that words proxy errors differently.
 		if err := fetchVia(s.proxyURL, target); err != nil {

@@ -285,6 +285,48 @@ func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
 	})
 }
 
+// Once the main document came through the proxy, a later proxy refusal
+// (another host's subresource) followed by a navigation timeout is the
+// page's failure, not the proxy's.
+func TestAdapter_LaterProxyRefusalThenTimeoutGivesEmptyPayload(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer site.Close()
+	target := strings.Replace(site.URL, "127.0.0.1", "localhost", 1)
+	siteAddr := strings.TrimPrefix(target, "http://")
+
+	cases := []struct {
+		mode  string
+		allow func(seen int, addr string) bool
+	}{
+		{"subresource-refused-navtimeout", func(_ int, addr string) bool { return addr == siteAddr }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode, func(t *testing.T) {
+			var mu sync.Mutex
+			seen := map[string]int{}
+			up := startUpstream(t, "oasm", "s3cret-token", func(addr string) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				seen[addr]++
+				return tc.allow(seen[addr], addr)
+			})
+			t.Setenv("ALL_PROXY", "socks5h://oasm:s3cret-token@"+up)
+			fs, err := execute(t, target, tc.mode)
+			if err != nil {
+				t.Fatalf("render failure must not be an error: %v", err)
+			}
+			if m := payloadOf(t, fs); m["screenshot"] != "" || m["url"] != target {
+				t.Errorf("payload = %v, want empty screenshot", m)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if seen[siteAddr] == 0 {
+				t.Fatalf("upstream never saw the main document: %v", seen)
+			}
+		})
+	}
+}
+
 func TestAdapter_BrowserStartFailureIsRetryable(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
 	fs, err := execute(t, "http://a.com", "nostart")
