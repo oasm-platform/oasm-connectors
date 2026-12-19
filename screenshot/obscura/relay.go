@@ -30,6 +30,8 @@ const handshakeTimeout = 10 * time.Second
 type relay struct {
 	ln       net.Listener
 	upstream proxy.ContextDialer
+	ctx      context.Context // cancelled by close: aborts in-flight upstream dials
+	cancel   context.CancelFunc
 
 	mu       sync.Mutex
 	conns    map[net.Conn]struct{}
@@ -51,7 +53,8 @@ func startRelay(upstream *url.URL) (*relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &relay{ln: ln, upstream: cd, conns: map[net.Conn]struct{}{}, failures: map[string]error{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &relay{ln: ln, upstream: cd, ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}, failures: map[string]error{}}
 	r.wg.Add(1)
 	go r.serve()
 	return r, nil
@@ -72,6 +75,7 @@ func (r *relay) failure(addr string) error {
 func (r *relay) close() {
 	r.mu.Lock()
 	r.closed = true
+	r.cancel()
 	for c := range r.conns {
 		_ = c.Close()
 	}
@@ -135,7 +139,7 @@ func (r *relay) handle(c net.Conn) {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
+	ctx, cancel := context.WithTimeout(r.ctx, handshakeTimeout)
 	up, err := r.upstream.DialContext(ctx, "tcp", dest)
 	cancel()
 	if err != nil {
@@ -153,12 +157,12 @@ func (r *relay) handle(c net.Conn) {
 	_ = c.SetDeadline(time.Time{})
 	reply(c, repSucceeded)
 
+	// No half-close: the socks dialer's conn does not expose CloseWrite, and
+	// a browser never half-closes a request. The page ends the exchange by
+	// closing, which ends both copies.
 	done := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(up, c)
-		if tc, ok := up.(interface{ CloseWrite() error }); ok {
-			_ = tc.CloseWrite()
-		}
 		close(done)
 	}()
 	_, _ = io.Copy(c, up)

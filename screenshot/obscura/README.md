@@ -1,6 +1,6 @@
 # Screenshot Connector (Obscura)
 
-Captures one web page with the Obscura 0.2.9 (`h4ckf0r0day/obscura`) headless browser via the OASM Worker gRPC bridge. It replaces core's built-in Chromium `screenshot` tool, so the slug is `screenshot` and the finding data is core's `ScreenshotPayload`. The image is published as `ghcr.io/oasm-platform/connector-obscura`.
+Captures one web page with the Obscura 0.2.9 (`h4ckf0r0day/obscura`) headless browser over CDP via the OASM Worker gRPC bridge. It replaces core's built-in Chromium `screenshot` tool, so the slug is `screenshot` and the finding data is core's `ScreenshotPayload`. The image is published as `ghcr.io/oasm-platform/connector-obscura`.
 
 ## Requirements
 
@@ -25,14 +25,16 @@ No `configSchema`: the capture matches the built-in tool (1920×1080 viewport, J
 ## How it runs
 
 ```
-/obscura fetch <url> -s <tmp>/shot.png --wait-until load --timeout 30 \
-  --allow-private-network --proxy socks5h://127.0.0.1:<relay port>
-env: OBSCURA_SHOT_W=1920 OBSCURA_SHOT_H=1080
+/obscura serve --host 127.0.0.1 --port 0 --ready-file <tmp>/ready.json --font-dir /fonts \
+  --allow-private-network --quiet --proxy socks5h://127.0.0.1:<relay port>
+env: OBSCURA_CDP_TOKEN=<random, per run> OBSCURA_NAV_TIMEOUT_MS=30000 (proxy vars removed)
 ```
 
-The run is bounded at 45 s, under the manifest's 60 s `timeoutSeconds`. The PNG is laid on white (obscura leaves a page without a background transparent) and re-encoded as JPEG q80.
+The adapter reads the ready file, connects to the CDP websocket with the bearer token, and runs `Target.createTarget` → `Target.attachToTarget` → `Page.enable` → `Emulation.setDeviceMetricsOverride` (1920×1080) → `Page.navigate` (obscura answers once the load event has fired, or with an error at its 30 s deadline; the client caps the call at 33 s) → `Page.captureScreenshot` (JPEG, quality 80). The whole run is bounded at 45 s, under the manifest's 60 s `timeoutSeconds`, and obscura is killed when it ends.
 
-`obscura fetch` reads its proxy only from `--proxy`; `OBSCURA_PROXY` is honoured by `serve` alone. The proxy credential is the per-execution token and must not appear in argv (`ps`, `docker top`), so the adapter runs a credential-free SOCKS5 relay on `127.0.0.1` that forwards each CONNECT to `ALL_PROXY` with the credential. Obscura gets the relay address and no proxy variables in its environment. `--allow-private-network` turns off obscura's own SSRF guard: the egress proxy is the policy point and enforces the workspace allowlist.
+`serve` is used rather than `obscura fetch -s` because only `serve` takes `--font-dir`; without the Noto fonts CJK renders as boxes.
+
+Obscura takes its proxy only from `--proxy` (`OBSCURA_PROXY` is not read by `fetch`, and argv is visible in `ps`/`docker top`). The proxy credential is the per-execution token, so the adapter runs a credential-free SOCKS5 relay on `127.0.0.1` that forwards each CONNECT to `ALL_PROXY` with the credential. Obscura gets the relay address and no proxy variables in its environment. Every request of the page (subresources, `fetch`/XHR, iframes, redirects, private IPs and names) goes through it; verified against the real binary. `--allow-private-network` turns off obscura's own SSRF guard: the egress proxy is the policy point and enforces the workspace allowlist.
 
 ## Output
 
@@ -41,15 +43,22 @@ One finding per run, `Data` = `{"screenshot":"<base64 JPEG>","url":"<target>"}`.
 | Outcome | Result |
 |---------|--------|
 | Page rendered (any HTTP status, 404 included) | JPEG in `screenshot` |
-| Page did not load in 30 s, JS never yields, no or unreadable PNG | `screenshot: ""`, job succeeds (same as the built-in tool) |
+| Page did not load in 30 s, JS never yields, browser crashed or was OOM-killed on the page, no or invalid JPEG | `screenshot: ""`, job succeeds (same as the built-in tool) |
 | Egress proxy failure: proxy unreachable, credential refused, CONNECT refused | `retryable:` error, nothing emitted |
+| Browser did not start or CDP could not be driven before navigation | `retryable:` error, nothing emitted |
 | Invalid target | config error, not retried |
+
+A proxy failure is recognised from the relay's own record for the target's host:port, or from the main document's navigation error naming the SOCKS proxy. A subresource the proxy refused does not count: a page that then times out is a render failure.
 
 The worker proxy answers a policy denial, an unresolvable name, and an unreachable or refusing target with SOCKS replies obscura reports the same way (`SOCKS error: host unreachable` / `connection refused`). They cannot be told apart from inside the container, so all of them are retried. A dead host therefore fails after the retries instead of producing an empty screenshot.
 
 ## Fonts
 
-`obscura fetch` renders with its built-in fonts. It has no `--font-dir` (only `serve` does) and does not scan `/usr/share/fonts`, so the image ships no font packages. Latin text renders; CJK and other scripts outside the built-in set render as boxes.
+`/fonts` holds a trimmed Noto set (~21 MB): Noto Sans and Noto Sans Arabic (regular and bold), Noto Sans Hebrew, Thai and Devanagari, and Noto Sans CJK Regular (SC/TC/JP/KR in one `.ttc`), with their licence files under `/fonts/licenses`. Obscura's built-in fonts already cover Latin, Cyrillic, Vietnamese and Arabic.
+
+## Memory
+
+A typical page peaks around 45 MiB. Very heavy pages can need far more (a 1.1 MB page with 5,000 styled rows and 200k JS objects peaked at ~490 MiB, with `fetch` too). Under the 256Mi default such a page either swaps or gets obscura OOM-killed; the adapter survives and reports an empty screenshot.
 
 ## Testing
 
@@ -57,4 +66,4 @@ The worker proxy answers a policy denial, an unresolvable name, and an unreachab
 GOWORK=off go test -race -count=1 ./...
 ```
 
-Tests use `testdata/fake-obscura`, whose stderr lines are copied from obscura 0.2.9. Re-check them against the real binary when bumping the version.
+Tests use `testdata/fake-obscura`, a fake `obscura serve` (ready file + CDP websocket) whose error texts are copied from obscura 0.2.9. Re-check them against the real binary when bumping the version.

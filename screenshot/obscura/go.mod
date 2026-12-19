@@ -3,6 +3,7 @@ module github.com/oasm-platform/oasm-connectors/screenshot/obscura
 go 1.26.0
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/oasm-platform/oasm-connectors/sdk v0.0.0
 	golang.org/x/net v0.62.0
 )

@@ -2,21 +2,27 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
-	"image/png"
+	"image/jpeg"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"golang.org/x/net/proxy"
 )
 
-// fake-obscura mimics `obscura fetch <url> -s <file> ...`. Its stderr lines are
+// fake-obscura mimics `obscura serve`: it writes the ready file and answers
+// the CDP calls the adapter makes on /devtools/browser. Error texts are
 // copied from obscura 0.2.9 (see the task report for the captured originals).
 func main() {
 	args := os.Args[1:]
@@ -28,62 +34,171 @@ func main() {
 		raw, _ := json.Marshal(os.Environ())
 		must(os.WriteFile(f, raw, 0o644))
 	}
-	target, shot, proxyURL := parse(args)
-	fmt.Fprintf(os.Stderr, "Fetching %s...\n", target)
-
-	switch os.Getenv("FAKE_MODE") {
-	case "png":
-		writePNG(shot)
-	case "navtimeout":
-		fail(target, "Network error: navigation exceeded 30000ms deadline")
-	case "hang":
-		select {}
-	case "noshot":
-		fmt.Fprintf(os.Stderr, "Page loaded: %s - \"x\"\n", target)
-	case "badpng":
-		must(os.WriteFile(shot, []byte("not a png"), 0o644))
-	case "socks":
-		fail(target, fmt.Sprintf("Network error: Network error: %s: error sending request for url (%s): client error (Connect): error connecting to socks proxy: SOCKS error: credentials not accepted", target, target))
-	case "dns":
-		fail(target, fmt.Sprintf("Network error: Network error: %s: error sending request for url (%s): client error (Connect): dns error: failed to lookup address information: Temporary failure in name resolution", target, target))
-	case "via-proxy":
-		if err := fetchVia(proxyURL, target); err != nil {
-			fail(target, fmt.Sprintf("Network error: Network error: %s: error sending request for url (%s): client error (Connect): error connecting to socks proxy: SOCKS error: %v", target, target, err))
-		}
-		writePNG(shot)
-	case "via-proxy-quiet":
-		// A future obscura that words proxy errors differently.
-		if err := fetchVia(proxyURL, target); err != nil {
-			fail(target, "Network error: connect failed")
-		}
-		writePNG(shot)
-	default:
-		fmt.Fprintln(os.Stderr, "fake-obscura: unknown FAKE_MODE")
+	mode := os.Getenv("FAKE_MODE")
+	if mode == "nostart" {
+		fmt.Fprintln(os.Stderr, "Error: Font directory does not exist or is not a directory: /fonts")
+		os.Exit(1)
+	}
+	if len(args) == 0 || args[0] != "serve" {
+		fmt.Fprintln(os.Stderr, "fake-obscura: want serve")
 		os.Exit(2)
+	}
+	readyFile, proxyURL := flag(args, "--ready-file"), flag(args, "--proxy")
+	if flag(args, "--host") != "127.0.0.1" || flag(args, "--port") != "0" {
+		fmt.Fprintln(os.Stderr, "fake-obscura: want --host 127.0.0.1 --port 0")
+		os.Exit(2)
+	}
+	token := os.Getenv("OBSCURA_CDP_TOKEN")
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	must(err)
+	srv := &server{mode: mode, proxyURL: proxyURL}
+	go func() {
+		_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/devtools/browser" || len(token) < 32 || r.Header.Get("Authorization") != "Bearer "+token {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			c, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			c.SetReadLimit(1 << 20)
+			srv.serve(r.Context(), c)
+		}))
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	ready, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": "127.0.0.1", "port": port, "websocket_path": "/devtools/browser"})
+	must(os.WriteFile(readyFile, ready, 0o644))
+	select {}
+}
+
+type server struct {
+	mode, proxyURL string
+	w, h           int
+}
+
+type req struct {
+	ID        int             `json:"id"`
+	Method    string          `json:"method"`
+	Params    json.RawMessage `json:"params"`
+	SessionID string          `json:"sessionId"`
+}
+
+func (s *server) serve(ctx context.Context, c *websocket.Conn) {
+	for {
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		var r req
+		if json.Unmarshal(data, &r) != nil {
+			return
+		}
+		result, cdpErr := s.handle(r)
+		reply := map[string]any{"id": r.ID}
+		if r.SessionID != "" {
+			reply["sessionId"] = r.SessionID
+		}
+		if cdpErr != "" {
+			reply["error"] = map[string]any{"code": -32000, "message": cdpErr}
+		} else {
+			reply["result"] = result
+		}
+		raw, _ := json.Marshal(reply)
+		if c.Write(ctx, websocket.MessageText, raw) != nil {
+			return
+		}
 	}
 }
 
-func parse(args []string) (target, shot, proxyURL string) {
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "fetch":
-		case "-s", "--proxy", "--wait-until", "--timeout":
-			if i+1 < len(args) {
-				if args[i] == "-s" {
-					shot = args[i+1]
-				}
-				if args[i] == "--proxy" {
-					proxyURL = args[i+1]
-				}
-			}
-			i++
-		default:
-			if args[i] != "" && args[i][0] != '-' {
-				target = args[i]
-			}
+func (s *server) handle(r req) (any, string) {
+	switch r.Method {
+	case "Target.createTarget":
+		return map[string]any{"targetId": "page-1"}, ""
+	case "Target.attachToTarget":
+		return map[string]any{"sessionId": "page-1-session-1"}, ""
+	case "Page.enable":
+		return map[string]any{}, ""
+	case "Emulation.setDeviceMetricsOverride":
+		var p struct{ Width, Height int }
+		_ = json.Unmarshal(r.Params, &p)
+		s.w, s.h = p.Width, p.Height
+		return map[string]any{}, ""
+	case "Page.navigate":
+		var p struct{ URL string }
+		_ = json.Unmarshal(r.Params, &p)
+		return s.navigate(p.URL)
+	case "Page.captureScreenshot":
+		var p struct {
+			Format  string
+			Quality int
+		}
+		_ = json.Unmarshal(r.Params, &p)
+		if p.Format != "jpeg" || p.Quality != 80 {
+			return nil, fmt.Sprintf("fake: want jpeg q80, got %s q%d", p.Format, p.Quality)
+		}
+		switch s.mode {
+		case "noshot":
+			return map[string]any{"data": ""}, ""
+		case "badshot":
+			return nil, "Could not capture screenshot"
+		case "notjpeg":
+			return map[string]any{"data": base64.StdEncoding.EncodeToString([]byte("not a jpeg"))}, ""
+		}
+		return map[string]any{"data": shot(s.w, s.h)}, ""
+	}
+	return nil, "Unknown method: " + r.Method
+}
+
+func (s *server) navigate(target string) (any, string) {
+	ok := map[string]any{"frameId": "page-1", "loaderId": "loader-1"}
+	netErr := func(detail string) string {
+		return fmt.Sprintf("Network error: Network error: %s: error sending request for url (%s): client error (Connect): %s", target, target, detail)
+	}
+	switch s.mode {
+	case "navtimeout":
+		return nil, "Network error: navigation exceeded 30000ms deadline"
+	case "socks-warn-navtimeout":
+		// A subresource on another host refused by the egress proxy, then the
+		// main navigation times out: a render failure, not a proxy failure.
+		fmt.Fprintln(os.Stderr, "\x1b[33m WARN\x1b[0m obscura_browser::page: subresource http://cdn.example/a.js failed: client error (Connect): error connecting to socks proxy: SOCKS error: host unreachable")
+		return nil, "Network error: navigation exceeded 30000ms deadline"
+	case "socks":
+		return nil, netErr("error connecting to socks proxy: SOCKS error: credentials not accepted")
+	case "dns":
+		return nil, netErr("dns error: failed to lookup address information: Temporary failure in name resolution")
+	case "hang":
+		select {}
+	case "crash":
+		os.Exit(3)
+	case "via-proxy":
+		if err := fetchVia(s.proxyURL, target); err != nil {
+			return nil, netErr("error connecting to socks proxy: SOCKS error: " + err.Error())
+		}
+	case "via-proxy-quiet":
+		// A future obscura that words proxy errors differently.
+		if err := fetchVia(s.proxyURL, target); err != nil {
+			return nil, "Network error: connect failed"
 		}
 	}
-	return target, shot, proxyURL
+	return ok, ""
+}
+
+// shot is a w x h JPEG, as Page.captureScreenshot returns it.
+func shot(w, h int) string {
+	if w == 0 || h == 0 {
+		w, h = 800, 600 // obscura's default viewport
+	}
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, color.RGBA{R: 0x22, G: 0xaa, B: 0x66, A: 0xff})
+		}
+	}
+	var buf bytes.Buffer
+	must(jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}))
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
 // fetchVia opens the target through the SOCKS5 proxy obscura was given and
@@ -117,32 +232,18 @@ func fetchVia(proxyURL, target string) error {
 	return err
 }
 
-// writePNG writes a 1920x1080 RGBA page whose top-left 32x32 block is transparent,
-// the shape obscura produces for a page without a background.
-func writePNG(path string) {
-	img := image.NewNRGBA(image.Rect(0, 0, 1920, 1080))
-	for y := 0; y < 1080; y++ {
-		for x := 0; x < 1920; x++ {
-			if x >= 32 || y >= 32 {
-				img.Set(x, y, color.NRGBA{R: 0x22, G: 0xaa, B: 0x66, A: 0xff})
-			}
+func flag(args []string, name string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == name {
+			return args[i+1]
 		}
 	}
-	f, err := os.Create(path)
-	must(err)
-	must(png.Encode(f, img))
-	must(f.Close())
-	fmt.Fprintf(os.Stderr, "Screenshot written: %s\n", path)
-}
-
-func fail(target, msg string) {
-	fmt.Fprintf(os.Stderr, "Error: Failed to navigate to %s: %s\n", target, msg)
-	os.Exit(1)
+	return ""
 }
 
 func must(err error) {
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "fake-obscura:", err)
+		fmt.Fprintln(os.Stderr, "fake-obscura:", strings.TrimSpace(err.Error()))
 		os.Exit(2)
 	}
 }

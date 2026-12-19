@@ -143,23 +143,23 @@ func TestBuildEnv_ProxyFromAllProxy(t *testing.T) {
 		}
 	}
 
-	args := buildArgs("https://a.com", "/tmp/x/shot.png", "127.0.0.1:4000")
-	want := []string{"fetch", "https://a.com", "-s", "/tmp/x/shot.png", "--wait-until", "load", "--timeout", "30", "--allow-private-network", "--proxy", "socks5h://127.0.0.1:4000"}
+	args := buildArgs("/tmp/x/ready.json", "127.0.0.1:4000")
+	want := []string{"serve", "--host", "127.0.0.1", "--port", "0", "--ready-file", "/tmp/x/ready.json", "--font-dir", "/fonts", "--allow-private-network", "--quiet", "--proxy", "socks5h://127.0.0.1:4000"}
 	if strings.Join(args, " ") != strings.Join(want, " ") {
 		t.Errorf("args = %q\nwant   %q", args, want)
 	}
-	if got := buildArgs("https://a.com", "/s.png", ""); strings.Contains(strings.Join(got, " "), "--proxy") {
+	if got := buildArgs("/r.json", ""); strings.Contains(strings.Join(got, " "), "--proxy") {
 		t.Errorf("no relay must mean no --proxy: %q", got)
 	}
 
-	env := buildEnv([]string{"PATH=/bin", "ALL_PROXY=socks5h://oasm:tok@e:1", "all_proxy=x", "HTTP_PROXY=y", "https_proxy=z", "OASM_CONFIG={}"})
+	env := buildEnv([]string{"PATH=/bin", "ALL_PROXY=socks5h://oasm:tok@e:1", "all_proxy=x", "HTTP_PROXY=y", "https_proxy=z", "OASM_CONFIG={}"}, "cdp-token-0123456789abcdef0123456789")
 	joined := strings.Join(env, "\n")
-	for _, k := range []string{"ALL_PROXY", "all_proxy", "HTTP_PROXY", "https_proxy", "tok"} {
+	for _, k := range []string{"ALL_PROXY", "all_proxy", "HTTP_PROXY", "https_proxy", "tok@"} {
 		if strings.Contains(joined, k) {
 			t.Errorf("env leaks %q to obscura: %q", k, env)
 		}
 	}
-	for _, kv := range []string{"PATH=/bin", "OBSCURA_SHOT_W=1920", "OBSCURA_SHOT_H=1080"} {
+	for _, kv := range []string{"PATH=/bin", "OBSCURA_CDP_TOKEN=cdp-token-0123456789abcdef0123456789"} {
 		if !strings.Contains(joined, kv) {
 			t.Errorf("env misses %q: %q", kv, env)
 		}
@@ -170,7 +170,7 @@ func TestAdapter_JPEGPayload(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
 	args := filepath.Join(t.TempDir(), "args.json")
 	t.Setenv("FAKE_ARGS_FILE", args)
-	fs, err := execute(t, " https://a.com:8443/ ", "png")
+	fs, err := execute(t, " https://a.com:8443/ ", "ok")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,22 +190,17 @@ func TestAdapter_JPEGPayload(t *testing.T) {
 	if b := img.Bounds(); b.Dx() != 1920 || b.Dy() != 1080 {
 		t.Errorf("size = %v, want 1920x1080", b)
 	}
-	// Transparent pixels must land on white like Chromium's default page
-	// background, not on black.
-	if r, g, b, _ := img.At(8, 8).RGBA(); r>>8 < 0xe0 || g>>8 < 0xe0 || b>>8 < 0xe0 {
-		t.Errorf("transparent pixel encoded as (%d,%d,%d), want white", r>>8, g>>8, b>>8)
-	}
 	var argv []string
 	data, _ := os.ReadFile(args)
 	_ = json.Unmarshal(data, &argv)
-	if len(argv) < 2 || argv[0] != "fetch" || argv[1] != "https://a.com:8443/" {
-		t.Errorf("argv = %q", argv)
+	if len(argv) == 0 || argv[0] != "serve" || strings.Contains(strings.Join(argv, " "), "a.com") {
+		t.Errorf("argv = %q, want serve without the target (it goes over CDP)", argv)
 	}
 }
 
 func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
-	for _, mode := range []string{"navtimeout", "noshot", "badpng", "dns"} {
+	for _, mode := range []string{"navtimeout", "noshot", "badshot", "notjpeg", "dns", "socks-warn-navtimeout", "crash"} {
 		t.Run(mode, func(t *testing.T) {
 			fs, err := execute(t, "http://a.com", mode)
 			if err != nil {
@@ -218,9 +213,9 @@ func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 	}
 
 	t.Run("hang", func(t *testing.T) {
-		prev := execTimeout
-		execTimeout = 300 * time.Millisecond
-		t.Cleanup(func() { execTimeout = prev })
+		prev := navTimeout
+		navTimeout = 300 * time.Millisecond
+		t.Cleanup(func() { navTimeout = prev })
 		start := time.Now()
 		fs, err := execute(t, "http://a.com", "hang")
 		if err != nil {
@@ -236,7 +231,7 @@ func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 }
 
 func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
-	t.Run("stderr", func(t *testing.T) {
+	t.Run("navigate error names the proxy", func(t *testing.T) {
 		t.Setenv("ALL_PROXY", "")
 		fs, err := execute(t, "http://a.com", "socks")
 		if err == nil || !strings.HasPrefix(err.Error(), "retryable:") {
@@ -272,6 +267,9 @@ func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
 			if strings.Contains(string(data), "s3cret-token") {
 				t.Errorf("obscura sees the proxy credential in %s: %s", filepath.Base(f), data)
 			}
+			if filepath.Base(f) == "args.json" && strings.Contains(string(data), "OBSCURA_CDP_TOKEN") {
+				t.Errorf("the CDP token must not be in argv: %s", data)
+			}
 		}
 	})
 
@@ -285,6 +283,17 @@ func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAdapter_BrowserStartFailureIsRetryable(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	fs, err := execute(t, "http://a.com", "nostart")
+	if err == nil || !strings.HasPrefix(err.Error(), "retryable:") {
+		t.Fatalf("err = %v, want retryable", err)
+	}
+	if len(fs) != 0 {
+		t.Errorf("a browser that never started must emit nothing, got %+v", fs)
+	}
 }
 
 func TestAdapter_ThroughUpstreamProxy(t *testing.T) {

@@ -3,15 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	"image/color"
-	"image/draw"
 	"image/jpeg"
-	_ "image/png" // obscura writes PNG
 	"net"
 	"net/url"
 	"os"
@@ -27,17 +25,30 @@ import (
 // Same capture as the built-in Chromium screenshot (worker screenshot.go):
 // 1920x1080 viewport, JPEG quality 80, 30s navigation timeout.
 const (
-	shotWidth   = "1920"
-	shotHeight  = "1080"
-	navTimeout  = "30"
-	jpegQuality = 80
+	viewportWidth  = 1920
+	viewportHeight = 1080
+	jpegQuality    = 80
+	// navLimitMS is obscura's own navigation deadline (OBSCURA_NAV_TIMEOUT_MS,
+	// also its default): Page.navigate fails with "navigation exceeded
+	// 30000ms deadline" when the page has not loaded by then.
+	navLimitMS = "30000"
+	// fontDir holds the Noto fonts the image ships; obscura's built-in set has
+	// no CJK glyphs.
+	fontDir = "/fonts"
 )
 
-// execTimeout bounds one obscura run: the 30s navigation plus render and
-// process start, under the manifest's timeoutSeconds (60) so the adapter
-// reports the page as unrenderable before the container is killed. A var so
-// tests can shorten it.
-var execTimeout = 45 * time.Second
+// Vars so tests can shorten them.
+var (
+	// execTimeout bounds one run under the manifest's timeoutSeconds (60), so
+	// the adapter reports the page as unrenderable before the container is
+	// killed.
+	execTimeout = 45 * time.Second
+	// navTimeout is the client-side cap on Page.navigate: obscura's own 30s
+	// limit plus grace, for a browser that stops answering altogether.
+	navTimeout = 33 * time.Second
+	// startTimeout bounds `obscura serve` writing its ready file (~50ms).
+	startTimeout = 10 * time.Second
+)
 
 // Adapter screenshots one web URL with obscura.
 type Adapter struct{}
@@ -74,8 +85,12 @@ func targetURL(inputs map[string]any) (string, error) {
 // Execute renders the target and emits one finding whose data is core's
 // ScreenshotPayload. A page that cannot be rendered is the target's
 // condition, so it yields an empty screenshot (as the built-in tool does); a
-// failure of the egress proxy is the platform's, so it is a retryable error
-// and nothing is emitted.
+// failure of the egress proxy or of the browser itself is the platform's, so
+// it is a retryable error and nothing is emitted.
+//
+// The page is captured over CDP from `obscura serve`, not with `obscura
+// fetch -s`: only serve takes --font-dir, and without the Noto fonts CJK text
+// renders as boxes.
 func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- connector.Finding) error {
 	target, err := targetURL(inputs)
 	if err != nil {
@@ -101,49 +116,170 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return fmt.Errorf("retryable: screenshot: temp dir: %v", err)
 	}
 	defer os.RemoveAll(dir)
-	shot := filepath.Join(dir, "shot.png")
+	token, err := cdpToken()
+	if err != nil {
+		return fmt.Errorf("retryable: screenshot: cdp token: %v", err)
+	}
 
 	runCtx, cancel := context.WithTimeout(ctx, execTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, envOr("OBSCURA_BIN", "/obscura"), buildArgs(target, shot, relayAddr)...)
-	cmd.Env = buildEnv(os.Environ())
+	readyFile := filepath.Join(dir, "ready.json")
+	cmd := exec.CommandContext(runCtx, envOr("OBSCURA_BIN", "/obscura"), buildArgs(readyFile, relayAddr)...)
+	cmd.Env = buildEnv(os.Environ(), token)
 	cmd.WaitDelay = 2 * time.Second
-	stderr := connector.NewTailWriter(4096)
+	stderr := connector.NewTailWriter(2048)
 	cmd.Stderr = stderr
-	runErr := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("retryable: screenshot: start obscura: %v", err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	defer func() { _ = cmd.Process.Kill(); <-exited }()
 
+	shot, pageErr, err := render(runCtx, readyFile, exited, token, target)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if runErr != nil && !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		if pe := proxyFailure(target, stderr.String(), rl); pe != "" {
+	if err != nil {
+		msg := err.Error()
+		if tail := stderr.String(); tail != "" {
+			msg += ": " + tail
+		}
+		return fmt.Errorf("retryable: screenshot: browser: %s", msg)
+	}
+	if pageErr != nil {
+		if pe := proxyFailure(target, pageErr.Error(), rl); pe != "" {
 			return fmt.Errorf("retryable: screenshot: egress proxy failed for %s: %s", target, pe)
 		}
+		shot = ""
 	}
-
-	encoded := ""
-	if runErr == nil {
-		encoded, _ = toJPEGBase64(shot)
-	}
-	return emit(ctx, out, target, encoded)
+	return emit(ctx, out, target, validJPEG(shot))
 }
 
-// proxyFailure explains a failed run caused by the egress proxy, or returns
-// "". Obscura reports a refused or unreachable proxy as "error connecting to
-// socks proxy: SOCKS error: ..."; the relay's own record covers wording
-// changes. The worker proxy answers a policy denial and an unresolvable or
-// unreachable target with the same SOCKS reply, so all of them are retried.
-func proxyFailure(target, stderr string, rl *relay) string {
+// render waits for `obscura serve`, connects over CDP and captures the page.
+func render(ctx context.Context, readyFile string, exited <-chan struct{}, token, target string) (shot string, pageErr, err error) {
+	ready, err := waitReady(ctx, readyFile, exited)
+	if err != nil {
+		return "", nil, err
+	}
+	conn, err := dialCDP(ctx, ready.addr(), ready.WebsocketPath, token)
+	if err != nil {
+		return "", nil, err
+	}
+	defer conn.close()
+	return capture(ctx, conn, target)
+}
+
+// capture opens a page, navigates and takes the viewport as JPEG. err means
+// the browser could not be driven at all (a platform failure); pageErr means
+// the page did not load or render (the target's condition, unless the proxy
+// caused it).
+func capture(ctx context.Context, c *cdpConn, target string) (shot string, pageErr, err error) {
+	var created struct {
+		TargetID string `json:"targetId"`
+	}
+	if err := c.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank"}, &created); err != nil {
+		return "", nil, err
+	}
+	var attached struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := c.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": created.TargetID, "flatten": true}, &attached); err != nil {
+		return "", nil, err
+	}
+	s := attached.SessionID
+	if err := c.call(ctx, s, "Page.enable", nil, nil); err != nil {
+		return "", nil, err
+	}
+	if err := c.call(ctx, s, "Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": viewportWidth, "height": viewportHeight, "deviceScaleFactor": 1, "mobile": false,
+	}, nil); err != nil {
+		return "", nil, err
+	}
+
+	// Obscura answers Page.navigate once the load event has fired, or with
+	// an error (navigation failure or its 30s deadline).
+	navCtx, cancel := context.WithTimeout(ctx, navTimeout)
+	defer cancel()
+	var nav struct {
+		ErrorText string `json:"errorText"`
+	}
+	if err := c.call(navCtx, s, "Page.navigate", map[string]any{"url": target}, &nav); err != nil {
+		return "", err, nil
+	}
+	if nav.ErrorText != "" {
+		return "", errors.New(nav.ErrorText), nil
+	}
+	var img struct {
+		Data string `json:"data"`
+	}
+	if err := c.call(ctx, s, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": jpegQuality}, &img); err != nil {
+		return "", err, nil
+	}
+	return img.Data, nil, nil
+}
+
+// waitReady polls for the ready file obscura writes once it listens.
+func waitReady(ctx context.Context, path string, exited <-chan struct{}) (readyInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if raw, err := os.ReadFile(path); err == nil {
+			if r, err := parseReady(raw); err == nil {
+				return r, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return readyInfo{}, fmt.Errorf("obscura serve not ready: %w", ctx.Err())
+		case <-exited:
+			return readyInfo{}, errors.New("obscura serve exited before it was ready")
+		case <-tick.C:
+		}
+	}
+}
+
+// validJPEG returns the base64 screenshot when it decodes as a JPEG, else "".
+func validJPEG(b64 string) string {
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	if _, err := jpeg.DecodeConfig(bytes.NewReader(raw)); err != nil {
+		return ""
+	}
+	return b64
+}
+
+// cdpToken is the per-run bearer token for obscura's CDP endpoint (it wants
+// at least 32 bytes). It travels in the environment, never in argv.
+func cdpToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// proxyFailure explains a page failure caused by the egress proxy, or
+// returns "". The primary signal is the relay's own record for the target's
+// host:port. The fallback is obscura's main-document error from
+// Page.navigate ("... error connecting to socks proxy: SOCKS error: ..."),
+// which also covers a redirect to a refused host. Subresource failures never
+// reach it: a page whose image the proxy refused but which then times out is
+// a render failure. The worker proxy answers a policy denial and an
+// unresolvable or unreachable target with the same SOCKS reply, so all of
+// them are retried.
+func proxyFailure(target, pageErr string, rl *relay) string {
 	if rl != nil {
 		if err := rl.failure(targetAddr(target)); err != nil {
 			return err.Error()
 		}
 	}
-	if i := strings.Index(strings.ToLower(stderr), "socks"); i >= 0 {
-		if j := strings.LastIndexByte(stderr[:i], '\n'); j >= 0 {
-			return strings.TrimSpace(stderr[j+1:])
-		}
-		return strings.TrimSpace(stderr)
+	if strings.Contains(strings.ToLower(pageErr), "socks") {
+		return pageErr
 	}
 	return ""
 }
@@ -189,41 +325,19 @@ func emit(ctx context.Context, out chan<- connector.Finding, target, screenshot 
 	}
 }
 
-// toJPEGBase64 re-encodes obscura's PNG as JPEG. The PNG is RGBA and a page
-// without a background is transparent, so it is laid on white first, the
-// default page background in Chromium.
-func toJPEGBase64(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	src, _, err := image.Decode(f)
-	if err != nil {
-		return "", err
-	}
-	canvas := image.NewRGBA(src.Bounds())
-	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
-	draw.Draw(canvas, canvas.Bounds(), src, src.Bounds().Min, draw.Over)
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, canvas, &jpeg.Options{Quality: jpegQuality}); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
-}
-
-// buildArgs is the obscura command line. The proxy, when there is one, is the
-// local relay: no credential is ever on it.
-func buildArgs(target, shot, relayAddr string) []string {
+// buildArgs is the obscura command line. The target goes over CDP, and the
+// proxy, when there is one, is the local relay: no credential is on it.
+func buildArgs(readyFile, relayAddr string) []string {
 	// --allow-private-network: the egress proxy is the policy point (it
 	// enforces the workspace allowlist), and obscura's own SSRF guard would
 	// otherwise refuse private targets the workspace allows.
 	args := []string{
-		"fetch", target,
-		"-s", shot,
-		"--wait-until", "load",
-		"--timeout", navTimeout,
+		"serve",
+		"--host", "127.0.0.1", "--port", "0",
+		"--ready-file", readyFile,
+		"--font-dir", fontDir,
 		"--allow-private-network",
+		"--quiet",
 	}
 	if relayAddr != "" {
 		args = append(args, "--proxy", "socks5h://"+relayAddr)
@@ -238,8 +352,8 @@ var proxyEnvKeys = map[string]bool{
 }
 
 // buildEnv is the adapter's environment minus the proxy variables, plus the
-// screenshot size (obscura reads it from OBSCURA_SHOT_W/H).
-func buildEnv(base []string) []string {
+// CDP token and the navigation deadline.
+func buildEnv(base []string, token string) []string {
 	env := make([]string, 0, len(base)+2)
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
@@ -248,7 +362,7 @@ func buildEnv(base []string) []string {
 		}
 		env = append(env, kv)
 	}
-	return append(env, "OBSCURA_SHOT_W="+shotWidth, "OBSCURA_SHOT_H="+shotHeight)
+	return append(env, "OBSCURA_CDP_TOKEN="+token, "OBSCURA_NAV_TIMEOUT_MS="+navLimitMS)
 }
 
 // upstreamProxy parses ALL_PROXY (socks5h://user:pass@host:port from the
