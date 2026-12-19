@@ -59,7 +59,7 @@ The worker proxy answers a policy denial, an unresolvable name, and an unreachab
 
 ## Memory
 
-A typical page peaks around 45 MiB. Very heavy pages can need far more (a 1.1 MB page with 5,000 styled rows and 200k JS objects peaked at ~490 MiB, with `fetch` too). The 512Mi default covers it (491 MiB peak, 1.9 s, no swap). A page beyond the limit gets obscura OOM-killed; the adapter survives and fails the job with an error that says to raise the memory limit.
+The default is `memory: 1Gi`. A simple page peaks around 45 MiB, but real sites use far more: in the end-to-end run github.com peaked at ~504 MiB and aljazeera.net at ~1.5 GiB (OOM-killed at 512 MiB). 1Gi covers most sites; very heavy pages need a higher memory limit. A page beyond the limit gets obscura OOM-killed; the adapter survives and fails the job with an error that says to raise the memory limit.
 
 ## Testing
 
