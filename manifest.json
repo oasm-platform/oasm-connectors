@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T12:45:48.651148138Z",
+  "generatedAt": "2026-12-19T12:58:42.153531111Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -2002,7 +2002,7 @@
       "resourceDefaults": {
         "cpu": "500m",
         "memory": "512Mi",
-        "timeoutSeconds": 60
+        "timeoutSeconds": 600
       },
       "preinstalled": true
     },

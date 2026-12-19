@@ -30,7 +30,7 @@ No `configSchema`: the capture matches the built-in tool (1920×1080 viewport, J
 env: OBSCURA_CDP_TOKEN=<random, per run> OBSCURA_NAV_TIMEOUT_MS=30000 (proxy vars removed)
 ```
 
-The adapter reads the ready file, connects to the CDP websocket with the bearer token, and runs `Target.createTarget` → `Target.attachToTarget` → `Page.enable` → `Emulation.setDeviceMetricsOverride` (1920×1080) → `Page.navigate` (obscura answers once the load event has fired, or with an error at its 30 s deadline; the client caps the call at 33 s) → `Page.captureScreenshot` (JPEG, quality 80). The whole run is bounded at 45 s, under the manifest's 60 s `timeoutSeconds`, and obscura is killed when it ends.
+The adapter reads the ready file, connects to the CDP websocket with the bearer token, and runs `Target.createTarget` → `Target.attachToTarget` → `Page.enable` → `Emulation.setDeviceMetricsOverride` (1920×1080) → `Page.navigate` (obscura answers once the load event has fired, or with an error at its 30 s deadline; the client caps the call at 33 s) → `Page.captureScreenshot` (JPEG, quality 80). The whole run is bounded at 45 s and obscura is killed when it ends. The manifest's `timeoutSeconds` is 600 only because the worker requires it to exceed its 5 min connector connect timeout; the adapter's 45 s bound is what limits a render.
 
 `serve` is used rather than `obscura fetch -s` because only `serve` takes `--font-dir`; without the Noto fonts CJK renders as boxes.
 

@@ -39,9 +39,9 @@ const (
 
 // Vars so tests can shorten them.
 var (
-	// execTimeout bounds one run under the manifest's timeoutSeconds (60), so
-	// the adapter reports the page as unrenderable before the container is
-	// killed.
+	// execTimeout bounds one run. The manifest's timeoutSeconds (600) is far
+	// larger only because the worker requires it to exceed its 5 min connect
+	// timeout; this is what bounds a render.
 	execTimeout = 45 * time.Second
 	// navTimeout is the client-side cap on Page.navigate: obscura's own 30s
 	// limit plus grace, for a browser that stops answering altogether.

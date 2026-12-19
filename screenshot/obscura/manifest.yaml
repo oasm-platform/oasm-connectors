@@ -30,4 +30,4 @@ preinstalled: true
 resourceDefaults:
   cpu: 500m
   memory: 512Mi
-  timeoutSeconds: 60
+  timeoutSeconds: 600
