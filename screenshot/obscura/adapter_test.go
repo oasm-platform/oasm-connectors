@@ -53,6 +53,15 @@ func buildFake(t *testing.T) {
 		}
 	})
 	t.Setenv("OBSCURA_BIN", fakeBin)
+	passFakeEnv(t)
+}
+
+// passFakeEnv lets the fake's own switches through buildEnv's allowlist.
+func passFakeEnv(t *testing.T) {
+	t.Helper()
+	prev := passEnv
+	passEnv = append(append([]string{}, prev...), "FAKE_MODE", "FAKE_ARGS_FILE", "FAKE_ENV_FILE")
+	t.Cleanup(func() { passEnv = prev })
 }
 
 func execute(t *testing.T, target, mode string) ([]connector.Finding, error) {
@@ -123,7 +132,7 @@ func TestValidateTarget(t *testing.T) {
 	}
 }
 
-func TestBuildEnv_ProxyFromAllProxy(t *testing.T) {
+func TestUpstreamProxy(t *testing.T) {
 	up, err := upstreamProxy("socks5://oasm:s3cret-token@egress:26277")
 	if err != nil {
 		t.Fatal(err)
@@ -143,18 +152,6 @@ func TestBuildEnv_ProxyFromAllProxy(t *testing.T) {
 		}
 	}
 
-	env := buildEnv([]string{"PATH=/bin", "ALL_PROXY=socks5h://oasm:tok@e:1", "all_proxy=x", "HTTP_PROXY=y", "https_proxy=z", "OASM_CONFIG={}"}, "cdp-token-0123456789abcdef0123456789")
-	joined := strings.Join(env, "\n")
-	for _, k := range []string{"ALL_PROXY", "all_proxy", "HTTP_PROXY", "https_proxy", "tok@"} {
-		if strings.Contains(joined, k) {
-			t.Errorf("env leaks %q to obscura: %q", k, env)
-		}
-	}
-	for _, kv := range []string{"PATH=/bin", "OBSCURA_CDP_TOKEN=cdp-token-0123456789abcdef0123456789"} {
-		if !strings.Contains(joined, kv) {
-			t.Errorf("env misses %q: %q", kv, env)
-		}
-	}
 }
 
 func TestBuildArgs(t *testing.T) {
@@ -170,6 +167,49 @@ func TestBuildArgs(t *testing.T) {
 		if strings.Contains(got, f) {
 			t.Errorf("no relay must mean no %s: %q", f, got)
 		}
+	}
+}
+
+func TestBuildEnv_Allowlist(t *testing.T) {
+	base := []string{
+		"PATH=/bin", "HOME=/home/nonroot", "XDG_CACHE_HOME=/tmp/c", "TZ=UTC", "LANG=C.UTF-8", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+		"ALL_PROXY=socks5h://oasm:s3cret-tok@e:1", "all_proxy=x", "HTTP_PROXY=y", "https_proxy=z", "NO_PROXY=n", "OBSCURA_PROXY=socks5h://oasm:s3cret-tok@e:1",
+		"WORKER_TOKEN=s3cret-tok", "WORKER_GRPC_ADDR=w:1", "WORKER_GRPC_HOST=w", "WORKER_GRPC_PORT=1", "EXECUTION_ID=e1",
+		"OASM_CONFIG={}", "OASM_DNS_RESOLVERS=1.1.1.1:53",
+		"OBSCURA_CDP_TOKEN=stale", "OBSCURA_NAV_TIMEOUT_MS=1",
+	}
+	env := buildEnv(base, "cdp-token-0123456789abcdef0123456789")
+	got := map[string]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		if _, dup := got[k]; dup {
+			t.Errorf("duplicate %s in %q", k, env)
+		}
+		got[k] = v
+	}
+	want := map[string]string{
+		"PATH": "/bin", "HOME": "/home/nonroot", "XDG_CACHE_HOME": "/tmp/c", "TZ": "UTC", "LANG": "C.UTF-8", "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
+		"OBSCURA_CDP_TOKEN": "cdp-token-0123456789abcdef0123456789", "OBSCURA_NAV_TIMEOUT_MS": "30000",
+	}
+	if len(got) != len(want) {
+		t.Errorf("env = %q, want exactly %v", env, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	for k := range got {
+		if strings.HasPrefix(k, "WORKER_") || k == "EXECUTION_ID" || strings.HasSuffix(strings.ToUpper(k), "_PROXY") || strings.HasPrefix(k, "OASM_") {
+			t.Errorf("%s reaches obscura", k)
+		}
+	}
+	if strings.Contains(strings.Join(env, "\n"), "s3cret-tok") {
+		t.Errorf("the worker token reaches obscura: %q", env)
+	}
+	// Absent optional variables stay absent.
+	if env := buildEnv([]string{"PATH=/bin"}, "t"); len(env) != 3 {
+		t.Errorf("env = %q, want PATH and the two OBSCURA_ variables", env)
 	}
 }
 
@@ -277,6 +317,9 @@ func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
 	t.Run("closed upstream port", func(t *testing.T) {
 		closed := closedPort(t)
 		t.Setenv("ALL_PROXY", "socks5h://oasm:s3cret-token@"+closed)
+		t.Setenv("WORKER_TOKEN", "s3cret-token")
+		t.Setenv("WORKER_GRPC_ADDR", "worker:26276")
+		t.Setenv("EXECUTION_ID", "exec-1")
 		args := filepath.Join(t.TempDir(), "args.json")
 		t.Setenv("FAKE_ARGS_FILE", args)
 		envFile := filepath.Join(t.TempDir(), "env.json")
@@ -298,6 +341,11 @@ func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
 			}
 			if strings.Contains(string(data), "s3cret-token") {
 				t.Errorf("obscura sees the proxy credential in %s: %s", filepath.Base(f), data)
+			}
+			for _, k := range []string{"WORKER_GRPC_ADDR", "EXECUTION_ID"} {
+				if strings.Contains(string(data), k) {
+					t.Errorf("obscura sees %s in %s", k, filepath.Base(f))
+				}
 			}
 			if filepath.Base(f) == "args.json" && strings.Contains(string(data), "OBSCURA_CDP_TOKEN") {
 				t.Errorf("the CDP token must not be in argv: %s", data)

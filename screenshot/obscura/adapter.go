@@ -366,22 +366,27 @@ func buildArgs(readyFile, relayAddr string) []string {
 	return args
 }
 
-// proxyEnvKeys carry the worker proxy credential; obscura reaches the proxy
-// through the relay and gets none of them.
-var proxyEnvKeys = map[string]bool{
-	"ALL_PROXY": true, "HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
-}
+// passEnv is all of the adapter's environment obscura gets. Everything else
+// stays out of the process that renders untrusted pages: the worker token
+// (also the proxy password), the worker address, the execution id, the
+// proxy variables and the job config. SSL_CERT_FILE/SSL_CERT_DIR point
+// TLS at the image's CA bundle (distroless sets SSL_CERT_FILE). A var so
+// tests can pass the fake's own switches.
+var passEnv = []string{"PATH", "HOME", "XDG_CACHE_HOME", "TZ", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-// buildEnv is the adapter's environment minus the proxy variables, plus the
-// CDP token and the navigation deadline.
+// buildEnv is obscura's environment: the allowlisted variables that are set,
+// plus the CDP token and the navigation deadline.
 func buildEnv(base []string, token string) []string {
-	env := make([]string, 0, len(base)+2)
+	have := make(map[string]string, len(base))
 	for _, kv := range base {
-		k, _, _ := strings.Cut(kv, "=")
-		if proxyEnvKeys[strings.ToUpper(k)] {
-			continue
+		k, v, _ := strings.Cut(kv, "=")
+		have[k] = v
+	}
+	env := make([]string, 0, len(passEnv)+2)
+	for _, k := range passEnv {
+		if v, ok := have[k]; ok {
+			env = append(env, k+"="+v)
 		}
-		env = append(env, kv)
 	}
 	return append(env, "OBSCURA_CDP_TOKEN="+token, "OBSCURA_NAV_TIMEOUT_MS="+navLimitMS)
 }
