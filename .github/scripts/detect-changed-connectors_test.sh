@@ -323,6 +323,7 @@ SUMMARY="$TMPROOT/summary-image.md"
 : >"$SUMMARY"
 GITHUB_STEP_SUMMARY="$SUMMARY" detect_between
 check "matrix" "$(matrix_of "$(entry screenshot/obscura screenshot 0.2.9 0.2.9 connector-obscura)")" "$MATRIX"
+# shellcheck disable=SC2016 # the backticks are Markdown code spans
 check_contains "summary names the published image" "$(cat "$SUMMARY")" '`connector-obscura:0.2.9`'
 
 start "a deleted connector is reported, not built"

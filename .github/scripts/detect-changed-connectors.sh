@@ -435,6 +435,7 @@ write_summary() {
         slug="$(manifest_field "$d" slug)"
         version="$(manifest_field "$d" version)"
         if [ -z "$slug" ] || [ -z "$version" ]; then continue; fi
+        # shellcheck disable=SC2016 # the backticks are Markdown code spans
         printf '| `%s` | `%s` | `%s:%s` |\n' \
           "$slug" "$d" "$(image_name "$d" "$slug")" "${TAG_OVERRIDE:-$version}"
       done
