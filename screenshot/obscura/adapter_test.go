@@ -1,0 +1,426 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"image/jpeg"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+)
+
+var (
+	fakeBin     string
+	fakeDir     string
+	fakeBinOnce sync.Once
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if fakeDir != "" {
+		_ = os.RemoveAll(fakeDir)
+	}
+	os.Exit(code)
+}
+
+// buildFake compiles the fake obscura once per test run and points the
+// adapter at it.
+func buildFake(t *testing.T) {
+	t.Helper()
+	fakeBinOnce.Do(func() {
+		var err error
+		fakeDir, err = os.MkdirTemp("", "fake-obscura-*")
+		if err != nil {
+			t.Fatalf("create temp dir: %v", err)
+		}
+		fakeBin = filepath.Join(fakeDir, "fake-obscura")
+		if out, err := exec.Command("go", "build", "-o", fakeBin, "./testdata/fake-obscura").CombinedOutput(); err != nil {
+			t.Fatalf("build fake-obscura: %v\n%s", err, out)
+		}
+	})
+	t.Setenv("OBSCURA_BIN", fakeBin)
+}
+
+func execute(t *testing.T, target, mode string) ([]connector.Finding, error) {
+	t.Helper()
+	buildFake(t)
+	t.Setenv("FAKE_MODE", mode)
+	out := make(chan connector.Finding, 4)
+	err := Adapter{}.Execute(context.Background(), map[string]any{"target": target}, out)
+	close(out)
+	var fs []connector.Finding
+	for f := range out {
+		fs = append(fs, f)
+	}
+	return fs, err
+}
+
+// payloadOf returns the single finding's data as core's ScreenshotPayload.
+func payloadOf(t *testing.T, fs []connector.Finding) map[string]string {
+	t.Helper()
+	if len(fs) != 1 {
+		t.Fatalf("want 1 finding, got %d", len(fs))
+	}
+	if err := fs[0].Validate(); err != nil {
+		t.Fatalf("invalid finding: %v", err)
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(fs[0].Data), &m); err != nil {
+		t.Fatalf("data %q: %v", fs[0].Data, err)
+	}
+	if len(m) != 2 {
+		t.Fatalf("payload keys = %v, want exactly screenshot and url", m)
+	}
+	if _, ok := m["screenshot"]; !ok {
+		t.Fatalf("payload has no screenshot key: %v", m)
+	}
+	return m
+}
+
+func TestValidateTarget(t *testing.T) {
+	for _, tc := range []struct {
+		in string
+		ok bool
+	}{
+		{"http://a.com", true},
+		{"https://a.com:8443", true},
+		{"https://203.0.113.10/login?x=1", true},
+		{"  https://a.com  ", true},
+		{"ftp://a.com", false},
+		{"a.com", false},
+		{"//a.com", false},
+		{"http://", false},
+		{"http://a b", false},
+		{"http://a.com,b.com", false},
+		{"http://a.com\nhttp://b.com", false},
+		{"http://a.com/\x00", false},
+		{"", false},
+	} {
+		err := Adapter{}.Validate(context.Background(), map[string]any{"target": tc.in})
+		if (err == nil) != tc.ok {
+			t.Errorf("Validate(%q) err = %v, want ok=%v", tc.in, err, tc.ok)
+		}
+		if err != nil && strings.HasPrefix(err.Error(), "retryable:") {
+			t.Errorf("Validate(%q) must not be retryable: %v", tc.in, err)
+		}
+	}
+	if err := (Adapter{}).Validate(context.Background(), map[string]any{"target": []string{"http://a.com"}}); err == nil {
+		t.Error("a list target must be rejected")
+	}
+}
+
+func TestBuildEnv_ProxyFromAllProxy(t *testing.T) {
+	up, err := upstreamProxy("socks5://oasm:s3cret-token@egress:26277")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.Scheme != "socks5h" || up.Host != "egress:26277" || up.User.Username() != "oasm" {
+		t.Errorf("upstream = %v", up)
+	}
+	if pw, _ := up.User.Password(); pw != "s3cret-token" {
+		t.Errorf("password not kept: %q", pw)
+	}
+	if up, err := upstreamProxy(""); err != nil || up != nil {
+		t.Errorf("no ALL_PROXY: got %v, %v; want direct", up, err)
+	}
+	for _, bad := range []string{"http://oasm:tok@egress:3128", "egress:26277", "socks5://"} {
+		if _, err := upstreamProxy(bad); err == nil || strings.HasPrefix(err.Error(), "retryable:") {
+			t.Errorf("upstreamProxy(%q) err = %v, want a config error", bad, err)
+		}
+	}
+
+	args := buildArgs("https://a.com", "/tmp/x/shot.png", "127.0.0.1:4000")
+	want := []string{"fetch", "https://a.com", "-s", "/tmp/x/shot.png", "--wait-until", "load", "--timeout", "30", "--allow-private-network", "--proxy", "socks5h://127.0.0.1:4000"}
+	if strings.Join(args, " ") != strings.Join(want, " ") {
+		t.Errorf("args = %q\nwant   %q", args, want)
+	}
+	if got := buildArgs("https://a.com", "/s.png", ""); strings.Contains(strings.Join(got, " "), "--proxy") {
+		t.Errorf("no relay must mean no --proxy: %q", got)
+	}
+
+	env := buildEnv([]string{"PATH=/bin", "ALL_PROXY=socks5h://oasm:tok@e:1", "all_proxy=x", "HTTP_PROXY=y", "https_proxy=z", "OASM_CONFIG={}"})
+	joined := strings.Join(env, "\n")
+	for _, k := range []string{"ALL_PROXY", "all_proxy", "HTTP_PROXY", "https_proxy", "tok"} {
+		if strings.Contains(joined, k) {
+			t.Errorf("env leaks %q to obscura: %q", k, env)
+		}
+	}
+	for _, kv := range []string{"PATH=/bin", "OBSCURA_SHOT_W=1920", "OBSCURA_SHOT_H=1080"} {
+		if !strings.Contains(joined, kv) {
+			t.Errorf("env misses %q: %q", kv, env)
+		}
+	}
+}
+
+func TestAdapter_JPEGPayload(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	args := filepath.Join(t.TempDir(), "args.json")
+	t.Setenv("FAKE_ARGS_FILE", args)
+	fs, err := execute(t, " https://a.com:8443/ ", "png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fs[0]
+	m := payloadOf(t, fs)
+	if m["url"] != "https://a.com:8443/" || f.Name != m["url"] || f.MatchedAt != m["url"] || f.Host != "a.com" || f.Severity != "info" {
+		t.Errorf("finding = %+v", f)
+	}
+	raw, err := base64.StdEncoding.DecodeString(m["screenshot"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("screenshot is not a JPEG: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 1920 || b.Dy() != 1080 {
+		t.Errorf("size = %v, want 1920x1080", b)
+	}
+	// Transparent pixels must land on white like Chromium's default page
+	// background, not on black.
+	if r, g, b, _ := img.At(8, 8).RGBA(); r>>8 < 0xe0 || g>>8 < 0xe0 || b>>8 < 0xe0 {
+		t.Errorf("transparent pixel encoded as (%d,%d,%d), want white", r>>8, g>>8, b>>8)
+	}
+	var argv []string
+	data, _ := os.ReadFile(args)
+	_ = json.Unmarshal(data, &argv)
+	if len(argv) < 2 || argv[0] != "fetch" || argv[1] != "https://a.com:8443/" {
+		t.Errorf("argv = %q", argv)
+	}
+}
+
+func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	for _, mode := range []string{"navtimeout", "noshot", "badpng", "dns"} {
+		t.Run(mode, func(t *testing.T) {
+			fs, err := execute(t, "http://a.com", mode)
+			if err != nil {
+				t.Fatalf("render failure must not be an error: %v", err)
+			}
+			if m := payloadOf(t, fs); m["screenshot"] != "" || m["url"] != "http://a.com" {
+				t.Errorf("payload = %v, want empty screenshot", m)
+			}
+		})
+	}
+
+	t.Run("hang", func(t *testing.T) {
+		prev := execTimeout
+		execTimeout = 300 * time.Millisecond
+		t.Cleanup(func() { execTimeout = prev })
+		start := time.Now()
+		fs, err := execute(t, "http://a.com", "hang")
+		if err != nil {
+			t.Fatalf("a page that never loads must not be an error: %v", err)
+		}
+		if el := time.Since(start); el > 5*time.Second {
+			t.Errorf("took %s, the exec deadline was not enforced", el)
+		}
+		if m := payloadOf(t, fs); m["screenshot"] != "" {
+			t.Errorf("payload = %v, want empty screenshot", m)
+		}
+	})
+}
+
+func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
+	t.Run("stderr", func(t *testing.T) {
+		t.Setenv("ALL_PROXY", "")
+		fs, err := execute(t, "http://a.com", "socks")
+		if err == nil || !strings.HasPrefix(err.Error(), "retryable:") {
+			t.Fatalf("err = %v, want retryable", err)
+		}
+		if len(fs) != 0 {
+			t.Errorf("a proxy failure must emit nothing, got %+v", fs)
+		}
+	})
+
+	t.Run("closed upstream port", func(t *testing.T) {
+		closed := closedPort(t)
+		t.Setenv("ALL_PROXY", "socks5h://oasm:s3cret-token@"+closed)
+		args := filepath.Join(t.TempDir(), "args.json")
+		t.Setenv("FAKE_ARGS_FILE", args)
+		envFile := filepath.Join(t.TempDir(), "env.json")
+		t.Setenv("FAKE_ENV_FILE", envFile)
+		fs, err := execute(t, "http://a.com", "via-proxy")
+		if err == nil || !strings.HasPrefix(err.Error(), "retryable:") {
+			t.Fatalf("err = %v, want retryable", err)
+		}
+		if strings.Contains(err.Error(), "s3cret-token") {
+			t.Errorf("error leaks the proxy credential: %v", err)
+		}
+		if len(fs) != 0 {
+			t.Errorf("a proxy failure must emit nothing, got %+v", fs)
+		}
+		for _, f := range []string{args, envFile} {
+			data, _ := os.ReadFile(f)
+			if len(data) == 0 {
+				t.Fatalf("%s not written", f)
+			}
+			if strings.Contains(string(data), "s3cret-token") {
+				t.Errorf("obscura sees the proxy credential in %s: %s", filepath.Base(f), data)
+			}
+		}
+	})
+
+	t.Run("upstream refuses the target", func(t *testing.T) {
+		up := startUpstream(t, "oasm", "s3cret-token", func(string) bool { return false })
+		t.Setenv("ALL_PROXY", "socks5h://oasm:s3cret-token@"+up)
+		for _, mode := range []string{"via-proxy", "via-proxy-quiet"} {
+			_, err := execute(t, "http://denied.example", mode)
+			if err == nil || !strings.HasPrefix(err.Error(), "retryable:") {
+				t.Fatalf("%s: err = %v, want retryable", mode, err)
+			}
+		}
+	})
+}
+
+func TestAdapter_ThroughUpstreamProxy(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer site.Close()
+	var mu sync.Mutex
+	var seen []string
+	up := startUpstream(t, "oasm", "s3cret-token", func(addr string) bool {
+		mu.Lock()
+		seen = append(seen, addr)
+		mu.Unlock()
+		return true
+	})
+	t.Setenv("ALL_PROXY", "socks5://oasm:s3cret-token@"+up)
+	target := strings.Replace(site.URL, "127.0.0.1", "localhost", 1)
+	fs, err := execute(t, target, "via-proxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := payloadOf(t, fs); m["screenshot"] == "" {
+		t.Error("want a screenshot through the proxy")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// socks5h: the name reaches the upstream proxy unresolved.
+	if len(seen) != 1 || !strings.HasPrefix(seen[0], "localhost:") {
+		t.Errorf("upstream saw %q, want the unresolved name", seen)
+	}
+}
+
+func TestAdapter_CancelledContext(t *testing.T) {
+	buildFake(t)
+	t.Setenv("ALL_PROXY", "")
+	t.Setenv("FAKE_MODE", "hang")
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	out := make(chan connector.Finding, 1)
+	err := Adapter{}.Execute(ctx, map[string]any{"target": "http://a.com"}, out)
+	if err != context.Canceled {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(out) != 0 {
+		t.Error("a cancelled run must emit nothing")
+	}
+}
+
+func closedPort(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	return addr
+}
+
+// startUpstream runs a minimal username/password SOCKS5 server standing in
+// for the worker egress proxy. allow decides each CONNECT; a refusal answers
+// "host unreachable" like the worker does for a policy denial.
+func startUpstream(t *testing.T, user, pass string, allow func(addr string) bool) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serveUpstream(c, user, pass, allow)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func serveUpstream(c net.Conn, user, pass string, allow func(string) bool) {
+	defer c.Close()
+	buf := make([]byte, 512)
+	if _, err := io.ReadFull(c, buf[:2]); err != nil {
+		return
+	}
+	if _, err := io.ReadFull(c, buf[:buf[1]]); err != nil {
+		return
+	}
+	_, _ = c.Write([]byte{5, 2})
+	if _, err := io.ReadFull(c, buf[:2]); err != nil {
+		return
+	}
+	u := make([]byte, buf[1])
+	_, _ = io.ReadFull(c, u)
+	_, _ = io.ReadFull(c, buf[:1])
+	p := make([]byte, buf[0])
+	_, _ = io.ReadFull(c, p)
+	if string(u) != user || string(p) != pass {
+		_, _ = c.Write([]byte{1, 1})
+		return
+	}
+	_, _ = c.Write([]byte{1, 0})
+	if _, err := io.ReadFull(c, buf[:4]); err != nil {
+		return
+	}
+	var host string
+	switch buf[3] {
+	case 1:
+		_, _ = io.ReadFull(c, buf[:4])
+		host = net.IP(buf[:4]).String()
+	case 3:
+		_, _ = io.ReadFull(c, buf[:1])
+		h := make([]byte, buf[0])
+		_, _ = io.ReadFull(c, h)
+		host = string(h)
+	default:
+		return
+	}
+	_, _ = io.ReadFull(c, buf[:2])
+	addr := net.JoinHostPort(host, strconv.Itoa(int(binary.BigEndian.Uint16(buf[:2]))))
+	if !allow(addr) {
+		_, _ = c.Write([]byte{5, 4, 0, 1, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	dialHost := host
+	if host == "localhost" {
+		dialHost = "127.0.0.1"
+	}
+	_, port, _ := net.SplitHostPort(addr)
+	t, err := net.Dial("tcp", net.JoinHostPort(dialHost, port))
+	if err != nil {
+		_, _ = c.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	defer t.Close()
+	_, _ = c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+	go func() { _, _ = io.Copy(t, c) }()
+	_, _ = io.Copy(c, t)
+}
