@@ -141,5 +141,6 @@ jobs:
     with:
       dir: ${{ matrix.dir }}
       slug: ${{ matrix.slug }}
+      image: ${{ matrix.image }}
       tag: ${{ matrix.tag }}
       fail_on: ${{ vars.CONNECTOR_SCAN_GATE || 'CRITICAL' }}

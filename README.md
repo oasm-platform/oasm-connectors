@@ -116,9 +116,9 @@ Written by hand, validated at aggregation time. Unknown fields are rejected, so 
 | Field | Required | Notes |
 | --- | --- | --- |
 | `name` | yes | Human display name. Free-form, may contain spaces and uppercase. |
-| `slug` | yes | System-wide unique ID, `^[a-z0-9-]+$`. Drives the image tag and container naming. |
+| `slug` | yes | System-wide unique ID, `^[a-z0-9-]+$`. Drives container naming. |
 | `version` | yes | Version of the wrapped tool. Used as the default image tag. |
-| `image` | yes | Fully qualified image reference for the build. |
+| `image` | yes | Fully qualified image reference for the build. CI publishes under its repository name, normally `connector-<slug>`. |
 | `author` | yes | Maintainer. |
 | `pricingTier` | yes | Non-empty list of `free` / `paid` (case-normalized). |
 | `shortDescription` | yes | One line, shown in list views. |
@@ -339,7 +339,7 @@ A changed path is classified like this:
 
 The build-context inputs are read from each `Dockerfile`'s `COPY` sources rather than hardcoded, so adding a shared input to the images is picked up without touching the script. If the baseline is unusable — first push, force-push, an unreachable or unresolvable base — the script selects the whole catalogue rather than guessing.
 
-- **On push to main** (`build-changed-connectors.yml`) — the changed connectors are built, scanned, gated, and published as `connector-<slug>:<version>` plus `:latest`.
+- **On push to main** (`build-changed-connectors.yml`) — the changed connectors are built, scanned, gated, and published under the repository name of the manifest `image` (normally `connector-<slug>`) as `:<version>` plus `:latest`.
 - **On pull request** (`build-connectors.yml`) — the same matrix, with `push: false` and the vulnerability gate reporting only. Nothing is published.
 - **On manual dispatch** (`build-connectors.yml`) — the whole catalogue, regardless of the diff. A `dry_run` input builds and tests without publishing, and an `image_tag` input overrides the tag.
 - Registry credentials come from the CI token; local builds never require them.

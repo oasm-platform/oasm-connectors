@@ -1,0 +1,33 @@
+name: Screenshot
+slug: screenshot
+version: 0.2.9
+image: ghcr.io/oasm-platform/connector-obscura:0.2.9
+author: 'oasm'
+pricingTier: [free]
+repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
+supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
+shortDescription: 'Full-viewport screenshot of a web service'
+description: 'Renders one web URL in the Obscura headless browser through the worker egress proxy and returns a 1920x1080 JPEG of the loaded page. A page that does not load within 30 seconds yields an empty screenshot; an egress proxy failure is retried. The 1Gi memory default covers most sites; very heavy pages can need more, and a browser that runs out of memory fails the job with an error saying so.'
+capabilities:
+  - name: screenshot
+    targetTypes: [domain, ip, cidr]
+    inputs: [web]
+    produces: []
+    inputsSchema:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: string
+          title: URL
+          description: 'Web service to capture, as an absolute http or https URL. Lists are rejected.'
+          examples: ['https://example.com', 'http://203.0.113.10:8080']
+          ui:placeholder: 'https://example.com'
+      additionalProperties: false
+egress: proxy
+agentTool: false
+preinstalled: true
+resourceDefaults:
+  cpu: 500m
+  memory: 1Gi
+  timeoutSeconds: 600

@@ -12,6 +12,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
+// MaxMessageBytes caps one gRPC message each way between connector and
+// Worker. A screenshot Result carries the image inline, which outgrows the
+// 4 MiB gRPC receive default; the Worker sets the same limit on its side.
+const MaxMessageBytes = 16 << 20
+
 // Dial creates a lazy gRPC ClientConn to the Worker. nil creds means
 // plaintext (the Worker falls back to it when WORKER_TLS_* is unset).
 func Dial(target string, creds credentials.TransportCredentials) (*grpc.ClientConn, error) {
@@ -21,7 +26,13 @@ func Dial(target string, creds credentials.TransportCredentials) (*grpc.ClientCo
 	if creds == nil {
 		creds = insecure.NewCredentials()
 	}
-	return grpc.NewClient(target, grpc.WithTransportCredentials(creds))
+	return grpc.NewClient(target,
+		grpc.WithTransportCredentials(creds),
+		grpc.WithDefaultCallOptions(
+			grpc.MaxCallSendMsgSize(MaxMessageBytes),
+			grpc.MaxCallRecvMsgSize(MaxMessageBytes),
+		),
+	)
 }
 
 // LoadMTLS builds mTLS credentials for connector -> Worker: caFile verifies
