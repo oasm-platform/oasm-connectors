@@ -139,8 +139,9 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
 	// The group, not just obscura: a descendant must not survive into the
-	// next job in this container. Also after obscura itself exited.
-	defer func() { _ = killGroup(cmd); <-exited }()
+	// next job in this container. Also after obscura itself exited. Then, as
+	// PID 1, everything else too (a descendant may have left the group).
+	defer func() { _ = killGroup(cmd); <-exited; sweepAfterRun() }()
 
 	shot, pageErr, err := render(runCtx, readyFile, exited, token, target)
 	if ctx.Err() != nil {
