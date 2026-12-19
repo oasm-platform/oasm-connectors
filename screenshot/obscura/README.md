@@ -25,8 +25,8 @@ No `configSchema`: the capture matches the built-in tool (1920×1080 viewport, J
 ## How it runs
 
 ```
-/obscura serve --host 127.0.0.1 --port 0 --ready-file <tmp>/ready.json --font-dir /fonts \
-  --allow-private-network --quiet --proxy socks5h://127.0.0.1:<relay port>
+/obscura serve --host 127.0.0.1 --port 0 --ready-file <tmp>/ready.json --font-dir /fonts --quiet \
+  [--allow-private-network --proxy socks5h://127.0.0.1:<relay port>]   # only behind the egress proxy
 env: OBSCURA_CDP_TOKEN=<random, per run> OBSCURA_NAV_TIMEOUT_MS=30000 (proxy vars removed)
 ```
 
@@ -34,7 +34,7 @@ The adapter reads the ready file, connects to the CDP websocket with the bearer 
 
 `serve` is used rather than `obscura fetch -s` because only `serve` takes `--font-dir`; without the Noto fonts CJK renders as boxes.
 
-Obscura takes its proxy only from `--proxy` (`OBSCURA_PROXY` is not read by `fetch`, and argv is visible in `ps`/`docker top`). The proxy credential is the per-execution token, so the adapter runs a credential-free SOCKS5 relay on `127.0.0.1` that forwards each CONNECT to `ALL_PROXY` with the credential. Obscura gets the relay address and no proxy variables in its environment. Every request of the page (subresources, `fetch`/XHR, iframes, redirects, private IPs and names) goes through it; verified against the real binary. `--allow-private-network` turns off obscura's own SSRF guard: the egress proxy is the policy point and enforces the workspace allowlist.
+Obscura takes its proxy only from `--proxy` (`OBSCURA_PROXY` is not read by `fetch`, and argv is visible in `ps`/`docker top`). The proxy credential is the per-execution token, so the adapter runs a credential-free SOCKS5 relay on `127.0.0.1` that forwards each CONNECT to `ALL_PROXY` with the credential. Obscura gets the relay address and no proxy variables in its environment. Every request of the page (subresources, `fetch`/XHR, iframes, redirects, private IPs and names) goes through it; verified against the real binary. `--allow-private-network` turns off obscura's own SSRF guard, and is passed only with the relay: the egress proxy is then the policy point and enforces the workspace allowlist. Without `ALL_PROXY` (worker egress proxy off) obscura connects directly with its guard on.
 
 ## Output
 

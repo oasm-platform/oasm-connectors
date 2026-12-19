@@ -143,15 +143,6 @@ func TestBuildEnv_ProxyFromAllProxy(t *testing.T) {
 		}
 	}
 
-	args := buildArgs("/tmp/x/ready.json", "127.0.0.1:4000")
-	want := []string{"serve", "--host", "127.0.0.1", "--port", "0", "--ready-file", "/tmp/x/ready.json", "--font-dir", "/fonts", "--allow-private-network", "--quiet", "--proxy", "socks5h://127.0.0.1:4000"}
-	if strings.Join(args, " ") != strings.Join(want, " ") {
-		t.Errorf("args = %q\nwant   %q", args, want)
-	}
-	if got := buildArgs("/r.json", ""); strings.Contains(strings.Join(got, " "), "--proxy") {
-		t.Errorf("no relay must mean no --proxy: %q", got)
-	}
-
 	env := buildEnv([]string{"PATH=/bin", "ALL_PROXY=socks5h://oasm:tok@e:1", "all_proxy=x", "HTTP_PROXY=y", "https_proxy=z", "OASM_CONFIG={}"}, "cdp-token-0123456789abcdef0123456789")
 	joined := strings.Join(env, "\n")
 	for _, k := range []string{"ALL_PROXY", "all_proxy", "HTTP_PROXY", "https_proxy", "tok@"} {
@@ -162,6 +153,22 @@ func TestBuildEnv_ProxyFromAllProxy(t *testing.T) {
 	for _, kv := range []string{"PATH=/bin", "OBSCURA_CDP_TOKEN=cdp-token-0123456789abcdef0123456789"} {
 		if !strings.Contains(joined, kv) {
 			t.Errorf("env misses %q: %q", kv, env)
+		}
+	}
+}
+
+func TestBuildArgs(t *testing.T) {
+	args := buildArgs("/tmp/x/ready.json", "127.0.0.1:4000")
+	want := []string{"serve", "--host", "127.0.0.1", "--port", "0", "--ready-file", "/tmp/x/ready.json", "--font-dir", "/fonts", "--quiet", "--allow-private-network", "--proxy", "socks5h://127.0.0.1:4000"}
+	if strings.Join(args, " ") != strings.Join(want, " ") {
+		t.Errorf("args = %q\nwant   %q", args, want)
+	}
+	// Without the egress proxy obscura connects directly, so its own SSRF
+	// guard must stay on.
+	got := strings.Join(buildArgs("/r.json", ""), " ")
+	for _, f := range []string{"--proxy", "--allow-private-network"} {
+		if strings.Contains(got, f) {
+			t.Errorf("no relay must mean no %s: %q", f, got)
 		}
 	}
 }

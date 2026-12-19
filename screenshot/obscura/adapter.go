@@ -349,19 +349,19 @@ func emit(ctx context.Context, out chan<- connector.Finding, target, screenshot 
 // buildArgs is the obscura command line. The target goes over CDP, and the
 // proxy, when there is one, is the local relay: no credential is on it.
 func buildArgs(readyFile, relayAddr string) []string {
-	// --allow-private-network: the egress proxy is the policy point (it
-	// enforces the workspace allowlist), and obscura's own SSRF guard would
-	// otherwise refuse private targets the workspace allows.
 	args := []string{
 		"serve",
 		"--host", "127.0.0.1", "--port", "0",
 		"--ready-file", readyFile,
 		"--font-dir", fontDir,
-		"--allow-private-network",
 		"--quiet",
 	}
 	if relayAddr != "" {
-		args = append(args, "--proxy", "socks5h://"+relayAddr)
+		// Behind the egress proxy, the proxy is the policy point (it enforces
+		// the workspace allowlist) and obscura's SSRF guard would refuse
+		// private targets the workspace allows. Without it obscura connects
+		// directly, so its guard stays on.
+		args = append(args, "--allow-private-network", "--proxy", "socks5h://"+relayAddr)
 	}
 	return args
 }
