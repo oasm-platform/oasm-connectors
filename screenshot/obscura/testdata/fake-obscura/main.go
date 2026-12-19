@@ -175,6 +175,17 @@ func (s *server) navigate(target string) (any, string) {
 		return nil, "Network error: navigation exceeded 30000ms deadline"
 	case "socks":
 		return nil, netErr("error connecting to socks proxy: SOCKS error: credentials not accepted")
+	case "ssrf-ip":
+		// obscura 0.2.9, no --allow-private-network, private IP target.
+		return nil, "Network error: Request blocked: Access to private/internal IP address 10.0.0.1 is not allowed Local/private network access is blocked by the SSRF guard. For your own local services, start Obscura with --allow-private-network or set OBSCURA_ALLOW_PRIVATE_NETWORK=1."
+	case "ssrf-name":
+		// A name that resolves to a private address.
+		return nil, netErr("dns error: Request blocked: SSRF blocked: 'web' resolves to forbidden address 172.28.0.2 Local/private network access is blocked by the SSRF guard. For your own local services, start Obscura with --allow-private-network or set OBSCURA_ALLOW_PRIVATE_NETWORK=1.")
+	case "ssrf-metadata":
+		// Link-local (cloud metadata): no SSRF-guard hint in the message.
+		return nil, "Network error: Request blocked: Access to private/internal IP address 169.254.169.254 is not allowed"
+	case "ssrf-localhost":
+		return nil, "Network error: Request blocked: Access to localhost domain 'localhost' is not allowed Local/private network access is blocked by the SSRF guard. For your own local services, start Obscura with --allow-private-network or set OBSCURA_ALLOW_PRIVATE_NETWORK=1."
 	case "dns":
 		return nil, netErr("dns error: failed to lookup address information: Temporary failure in name resolution")
 	case "hang":

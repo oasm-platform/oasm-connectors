@@ -153,6 +153,9 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		if errors.Is(pageErr, errBrowserGone) {
 			return fmt.Errorf("screenshot: %w", errBrowserGone)
 		}
+		if rl == nil && ssrfRefused(pageErr.Error()) {
+			return fmt.Errorf("screenshot: private target refused without the egress proxy: run the worker with the egress proxy and list the range in WORKER_EGRESS_ALLOW (%s)", pageErr)
+		}
 		if pe := proxyFailure(target, pageErr.Error(), rl); pe != "" {
 			return fmt.Errorf("retryable: screenshot: egress proxy failed for %s: %s", target, pe)
 		}
@@ -303,6 +306,23 @@ func proxyFailure(target, pageErr string, rl *relay) string {
 		return pageErr
 	}
 	return ""
+}
+
+// ssrfRefused reports obscura's SSRF guard refusing the main document. The
+// guard is on only without the egress proxy (no --allow-private-network).
+// obscura 0.2.9 words it "Request blocked: Access to private/internal IP
+// address ...", "... localhost domain ...", or, for a name resolving to a
+// private address, "Request blocked: SSRF blocked: ...".
+func ssrfRefused(msg string) bool {
+	if !strings.Contains(msg, "Request blocked:") {
+		return false
+	}
+	for _, s := range []string{"SSRF", "private/internal", "localhost domain"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // targetAddr is the host:port obscura asks the proxy for (it lowercases the

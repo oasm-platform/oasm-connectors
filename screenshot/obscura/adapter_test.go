@@ -302,6 +302,29 @@ func TestAdapter_BrowserGoneIsAPlainError(t *testing.T) {
 	}
 }
 
+// Without the egress proxy obscura's SSRF guard stays on and refuses private
+// targets. That is an operator setup problem, not the page's: a plain error
+// saying what to change, instead of a silent empty screenshot. Messages are
+// obscura 0.2.9's, captured on the real binary.
+func TestAdapter_PrivateTargetWithoutProxyIsAPlainError(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	for _, mode := range []string{"ssrf-ip", "ssrf-name", "ssrf-metadata", "ssrf-localhost"} {
+		t.Run(mode, func(t *testing.T) {
+			fs, err := execute(t, "http://a.com", mode)
+			want := "private target refused without the egress proxy: run the worker with the egress proxy and list the range in WORKER_EGRESS_ALLOW"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+			if strings.HasPrefix(err.Error(), "retryable:") {
+				t.Errorf("err = %v, want a plain error", err)
+			}
+			if len(fs) != 0 {
+				t.Errorf("must emit nothing, got %+v", fs)
+			}
+		})
+	}
+}
+
 func TestAdapter_ProxyFailureIsRetryable(t *testing.T) {
 	t.Run("navigate error names the proxy", func(t *testing.T) {
 		t.Setenv("ALL_PROXY", "")
