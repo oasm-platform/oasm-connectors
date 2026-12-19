@@ -234,6 +234,15 @@ func (r *Runtime) Run(ctx context.Context) error {
 	// the first's Done was sent; the worker only sends the next Execute after
 	// receiving Done, but the gate is the SDK-side enforcement.
 	execGate := make(chan struct{}, 1)
+	// On every exit path, stop the in-flight execution and wait for it: Run
+	// must not return while an execution still runs (its outcome would be
+	// logged, or lost, after the process may already be exiting). The wait is
+	// bounded: handleExecute gives up on the adapter after sendTimeout.
+	execsCtx, stopExecs := context.WithCancel(ctx)
+	defer func() {
+		stopExecs()
+		execGate <- struct{}{}
+	}()
 
 	for {
 		select {
@@ -257,7 +266,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 					// The gate must be released on EVERY exit path: a stuck
 					// gate would wedge every later execution on this stream.
 					defer func() { <-execGate }()
-					execErrCh <- r.handleExecute(ctx, stream, m.Execute, inputs)
+					execErrCh <- r.handleExecute(execsCtx, stream, m.Execute, inputs)
 				}()
 
 			case *pb.WorkerMessage_Cancel:
@@ -546,10 +555,13 @@ stream:
 
 	// Send Done
 	doneMsg := &pb.Done{ExecutionId: exec.ExecutionId}
+	// Snapshot now: Run cancels the context once the worker hangs up after
+	// Done, which must not turn a clean run's outcome line into a warning.
+	cancelled := execCtx.Err() != nil
 	if adapterErr != nil {
 		doneMsg.Error = adapterErr.Error()
 		execLog.Errorf("adapter error after %d result(s) in %s: %v", n, time.Since(start).Round(time.Millisecond), adapterErr)
-	} else if execCtx.Err() != nil {
+	} else if cancelled {
 		// The execution was cancelled but the adapter swallowed the error
 		// (returned nil): the worker must still learn the run did not finish.
 		doneMsg.Error = context.Canceled.Error()
@@ -565,7 +577,7 @@ stream:
 	}
 	// Outcome line: SUCCESS (green) for a clean run, WARN for a run that
 	// finished carrying an error — the colour alone says which at a glance.
-	if adapterErr == nil && execCtx.Err() == nil {
+	if adapterErr == nil && !cancelled {
 		execLog.Successf("execution done: results=%d elapsed=%s", n, time.Since(start).Round(time.Millisecond))
 	} else {
 		execLog.Warnf("execution done: results=%d elapsed=%s error=%v", n, time.Since(start).Round(time.Millisecond), errOrNone(adapterErr))
