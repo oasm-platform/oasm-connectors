@@ -18,3 +18,19 @@ func sweepAfterRun() {
 		sweepNamespace()
 	}
 }
+
+// sweepWarning is the start-up warning for a container where the adapter is
+// not PID 1 (an init such as Docker's --init or daemon "init": true runs
+// first), so sweepAfterRun cannot sweep; "" otherwise. Docker writes
+// /.dockerenv and podman /run/.containerenv into every container.
+func sweepWarning(pid int, exists func(string) bool) string {
+	if pid == 1 || (!exists("/.dockerenv") && !exists("/run/.containerenv")) {
+		return ""
+	}
+	return "not PID 1 in the container: leftover processes are not swept between runs (is the Docker daemon's init enabled?)"
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}

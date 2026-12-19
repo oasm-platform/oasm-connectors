@@ -22,3 +22,32 @@ func TestSweepAfterRun_OnlyAsPID1(t *testing.T) {
 		}
 	}
 }
+
+func TestSweepWarning(t *testing.T) {
+	const want = "not PID 1 in the container: leftover processes are not swept between runs (is the Docker daemon's init enabled?)"
+	only := func(files ...string) func(string) bool {
+		return func(p string) bool {
+			for _, f := range files {
+				if p == f {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		pid  int
+		has  func(string) bool
+		want string
+	}{
+		{"docker, pid 1", 1, only("/.dockerenv"), ""},
+		{"docker, behind an init", 7, only("/.dockerenv"), want},
+		{"podman, behind an init", 2, only("/run/.containerenv"), want},
+		{"not a container", 4242, only(), ""},
+	} {
+		if got := sweepWarning(tc.pid, tc.has); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
