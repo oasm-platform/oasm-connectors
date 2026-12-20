@@ -17,7 +17,6 @@ const agentBrowserTools = `[
 
 const agentBrowserYAML = validYAML + `agentBrowser:
   protocol: mcp
-  port: 3000
   readOnly: [browser_snapshot]
   toolsFile: tools.json
 `
@@ -68,7 +67,6 @@ func TestAgentBrowserInlinesToolsFile(t *testing.T) {
 	}
 	want := map[string]any{
 		"protocol": "mcp",
-		"port":     float64(3000),
 		"readOnly": []any{"browser_snapshot"},
 		"tools":    wantTools,
 	}
@@ -94,15 +92,15 @@ func TestAgentBrowserRejects(t *testing.T) {
 	cases := []struct {
 		name, manifest, tools, want string
 	}{
-		{"unknown readOnly tool", section("  protocol: mcp\n  port: 3000\n  readOnly: [browser_snapshot, browser_nope]\n  toolsFile: tools.json\n"), agentBrowserTools, `readOnly tool "browser_nope" is not in`},
-		{"duplicate readOnly tool", section("  protocol: mcp\n  port: 3000\n  readOnly: [browser_snapshot, browser_snapshot]\n  toolsFile: tools.json\n"), agentBrowserTools, `duplicate readOnly tool "browser_snapshot"`},
+		{"unknown readOnly tool", section("  protocol: mcp\n  readOnly: [browser_snapshot, browser_nope]\n  toolsFile: tools.json\n"), agentBrowserTools, `readOnly tool "browser_nope" is not in`},
+		{"duplicate readOnly tool", section("  protocol: mcp\n  readOnly: [browser_snapshot, browser_snapshot]\n  toolsFile: tools.json\n"), agentBrowserTools, `duplicate readOnly tool "browser_snapshot"`},
 		{"missing tools file", agentBrowserYAML, "", "tools.json"},
-		{"no toolsFile", section("  protocol: mcp\n  port: 3000\n  readOnly: [browser_snapshot]\n"), agentBrowserTools, "toolsFile required"},
-		{"toolsFile outside the connector", section("  protocol: mcp\n  port: 3000\n  readOnly: []\n  toolsFile: ../tools.json\n"), agentBrowserTools, "must be a path inside the connector directory"},
-		{"unknown protocol", section("  protocol: http\n  port: 3000\n" + rest), agentBrowserTools, `invalid protocol "http"`},
-		{"missing port", section("  protocol: mcp\n" + rest), agentBrowserTools, "invalid port 0"},
-		{"port out of range", section("  protocol: mcp\n  port: 70000\n" + rest), agentBrowserTools, "invalid port 70000"},
-		{"unknown field", section("  protocol: mcp\n  port: 3000\n  tools: []\n" + rest), agentBrowserTools, "field tools not found"},
+		{"no toolsFile", section("  protocol: mcp\n  readOnly: [browser_snapshot]\n"), agentBrowserTools, "toolsFile required"},
+		{"toolsFile outside the connector", section("  protocol: mcp\n  readOnly: []\n  toolsFile: ../tools.json\n"), agentBrowserTools, "must be a path inside the connector directory"},
+		{"unknown protocol", section("  protocol: http\n" + rest), agentBrowserTools, `invalid protocol "http"`},
+		// The worker owns the session port; the manifest does not name one
+		{"port", section("  protocol: mcp\n  port: 3000\n" + rest), agentBrowserTools, "field port not found"},
+		{"unknown field", section("  protocol: mcp\n  tools: []\n" + rest), agentBrowserTools, "field tools not found"},
 		{"unknown tool field", agentBrowserYAML, `[{"name": "browser_snapshot", "description": "d", "inputSchema": {}, "annotations": {}}]`, `unknown field "annotations"`},
 		{"empty tools", agentBrowserYAML, "[]", "no tools"},
 		{"duplicate tool", agentBrowserYAML, `[{"name": "browser_snapshot", "description": "d", "inputSchema": {"type": "object"}}, {"name": "browser_snapshot", "description": "d", "inputSchema": {"type": "object"}}]`, `duplicate tool "browser_snapshot"`},

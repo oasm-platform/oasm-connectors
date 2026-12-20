@@ -18,6 +18,7 @@ import (
 // on mcpPort. No SDK and no gateway: the container lives until the worker
 // stops it (SIGTERM) or obscura dies.
 const (
+	// Must match browserMCPPort in the worker (worker/internal/worker/browser_mcp.go)
 	mcpPort = "3000"
 	// minMCPTokenLen is 32 random bytes in hex, what the worker generates.
 	minMCPTokenLen = 64

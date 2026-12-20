@@ -27,7 +27,7 @@ capabilities:
 egress: proxy
 agentTool: false
 # The agent browser: one container per agent session runs `obscura mcp --http`
-# on port 3000. Its tools come from agent-browser-tools.json, generated from the pinned image
+# on port 3000 (fixed in session.go and the worker, not read from here). Its tools come from agent-browser-tools.json, generated from the pinned image
 # by scripts/gen-obscura-mcp-tools.sh (browser_screenshot and browser_pdf are
 # left out). readOnly tools need no approval; Obscura sets no MCP annotations,
 # so this list is ours. Everything else, including browser_evaluate,
@@ -35,7 +35,6 @@ agentTool: false
 # is an action.
 agentBrowser:
   protocol: mcp
-  port: 3000
   readOnly:
     - browser_snapshot
     - browser_markdown

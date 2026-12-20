@@ -16,7 +16,6 @@ import (
 // is ours).
 type AgentBrowser struct {
 	Protocol string   `yaml:"protocol" json:"protocol"`
-	Port     int      `yaml:"port"     json:"port"`
 	ReadOnly []string `yaml:"readOnly" json:"readOnly"`
 	// ToolsFile is generated from the pinned image (scripts/gen-obscura-mcp-tools.sh)
 	// rather than written by hand, so it lives beside manifest.yaml and is
@@ -36,9 +35,6 @@ type AgentBrowserTool struct {
 func loadAgentBrowser(a *AgentBrowser, dir string) error {
 	if a.Protocol != "mcp" {
 		return fmt.Errorf("invalid protocol %q (must be mcp)", a.Protocol)
-	}
-	if a.Port < 1 || a.Port > 65535 {
-		return fmt.Errorf("invalid port %d", a.Port)
 	}
 	if a.ToolsFile == "" {
 		return fmt.Errorf("toolsFile required")
