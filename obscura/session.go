@@ -79,12 +79,14 @@ func runSession(ctx context.Context, env sessionEnv) error {
 	tail := connector.NewTailWriter(2048)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = io.MultiWriter(os.Stderr, tail)
-	cmd.WaitDelay = 2 * time.Second
+	// Well under the worker's 2 s SIGTERM budget, so the PID-1 sweep still
+	// runs when a process that left the group holds obscura's stderr pipe.
+	cmd.WaitDelay = 500 * time.Millisecond
 	setProcessGroup(cmd)
-	gen := runGen.Add(1)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("obscura session: start obscura: %w", err)
 	}
+	gen := runGen.Add(1)
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	// As in job mode: the group, then (as PID 1) whatever left it.
