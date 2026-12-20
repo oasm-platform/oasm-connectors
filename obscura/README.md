@@ -85,6 +85,12 @@ env: the job-mode allowlist (those set) + OBSCURA_MCP_TOKEN
 
 The egress credential stays in the adapter exactly as in job mode: Obscura gets the credential-free loopback relay, never `ALL_PROXY`, and the adapter is non-dumpable. Obscura 0.2.9 keeps one browser per process and sets no `Mcp-Session-Id`, so one container is one session. The adapter runs until SIGTERM/SIGINT (exit 0) or until Obscura exits (exit 1, whatever Obscura's status: the session is gone). Either way it closes the relay, kills Obscura's process group and, as PID 1, every other process in the container.
 
+Core learns the tools from the manifest's `agentBrowser` section: `tools` is `agent-browser-tools.json` (inlined by `combine-manifest`), Obscura's own `tools/list` minus `browser_screenshot` and `browser_pdf`, and `readOnly` names the tools that run without approval (Obscura sets no MCP annotations, so that list is ours). After bumping Obscura, run `scripts/gen-obscura-mcp-tools.sh` (reads the pinned image from the Dockerfile), review `readOnly` against new tools, and run `task manifest`. `TestAgentBrowserToolsIT` fails when the file drifts from the pinned image:
+
+```bash
+cd obscura && OBSCURA_IT=1 GOWORK=off go test -count=1 -run TestAgentBrowserToolsIT -v .
+```
+
 ## Testing
 
 ```bash

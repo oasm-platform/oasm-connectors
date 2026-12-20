@@ -6,7 +6,7 @@ author: 'oasm'
 pricingTier: [free]
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'Full-viewport screenshot of a web service'
+shortDescription: 'Web service screenshots and the AI agent''s browser'
 description: 'The Obscura headless browser, in two roles. As the screenshot tool it renders one web URL through the worker egress proxy and returns a 1920x1080 JPEG of the loaded page. A page that does not load within 30 seconds yields an empty screenshot; an egress proxy failure is retried. The 1Gi memory default covers most sites; very heavy pages can need more, and a browser that runs out of memory fails the job with an error saying so. As the AI agent browser the worker starts one container per agent session and drives it through Obscura''s own MCP server (navigate, snapshot, click, fill, ...), with the same egress proxy.'
 capabilities:
   - name: screenshot
@@ -26,6 +26,34 @@ capabilities:
       additionalProperties: false
 egress: proxy
 agentTool: false
+# The agent browser: one container per agent session runs `obscura mcp --http`
+# on port. Its tools come from agent-browser-tools.json, generated from the pinned image
+# by scripts/gen-obscura-mcp-tools.sh (browser_screenshot and browser_pdf are
+# left out). readOnly tools need no approval; Obscura sets no MCP annotations,
+# so this list is ours. Everything else, including browser_evaluate,
+# browser_wait_for_function, browser_set_cookie and browser_set_storage_state,
+# is an action.
+agentBrowser:
+  protocol: mcp
+  port: 3000
+  readOnly:
+    - browser_snapshot
+    - browser_markdown
+    - browser_links
+    - browser_interactive_elements
+    - browser_detect_forms
+    - browser_get_attribute
+    - browser_count
+    - browser_search
+    - browser_extract
+    - browser_tab_list
+    - browser_network_requests
+    - browser_console_messages
+    - browser_get_cookies
+    - browser_storage_state
+    - browser_wait_for
+    - browser_wait_for_text
+  toolsFile: agent-browser-tools.json
 preinstalled: true
 resourceDefaults:
   cpu: 500m

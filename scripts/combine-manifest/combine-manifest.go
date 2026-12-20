@@ -43,7 +43,9 @@ type Manifest struct {
 	// target types it may scan and, optionally, its own inputs schema.
 	Capabilities []Capability `yaml:"capabilities"  json:"capabilities"`
 	// AgentTool exposes this connector as a callable tool to the OASM AI agent.
-	AgentTool        bool           `yaml:"agentTool,omitempty" json:"agentTool,omitempty"`
+	AgentTool bool `yaml:"agentTool,omitempty" json:"agentTool,omitempty"`
+	// AgentBrowser makes the connector the AI agent's browser (see AgentBrowser).
+	AgentBrowser     *AgentBrowser  `yaml:"agentBrowser,omitempty" json:"agentBrowser,omitempty"`
 	ConfigSchema     map[string]any `yaml:"configSchema,omitempty"    json:"configSchema,omitempty"`
 	ResourceDefaults map[string]any `yaml:"resourceDefaults,omitempty" json:"resourceDefaults,omitempty"`
 	// Egress is how the container reaches targets: "proxy" (default, omitted)
@@ -364,6 +366,11 @@ func loadManifest(path string) (*Manifest, error) {
 	}
 	if err := validate(&m, path); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if m.AgentBrowser != nil {
+		if err := loadAgentBrowser(m.AgentBrowser, filepath.Dir(path)); err != nil {
+			return nil, fmt.Errorf("%s: agentBrowser: %w", path, err)
+		}
 	}
 	if logoPath := filepath.Join(filepath.Dir(path), "logo.png"); fileExists(logoPath) {
 		logo, err := loadLogo(logoPath)
