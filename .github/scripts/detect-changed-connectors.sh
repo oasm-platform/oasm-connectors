@@ -9,7 +9,7 @@
 #
 # How a changed path is classified, in order:
 #
-#   1. inside a `<category>/<slug>/` connector  -> rebuild that connector
+#   1. inside a `<category>/<slug>/` or `<name>/` connector -> rebuild it
 #   2. a build-context input of some connector  -> rebuild those connectors
 #      (derived from each Dockerfile's COPY sources, minus its own tree, so a
 #      new shared input is picked up without editing this script)
@@ -128,12 +128,13 @@ cd "$TOPLEVEL"
 
 # --- inventory -----------------------------------------------------------
 
-# A connector is a depth-2 directory that carries both a manifest and a
-# Dockerfile: the pair is what the build matrix is derived from, and the
+# A connector is a `<category>/<slug>/` or top-level `<name>/` directory that
+# carries both a manifest and a Dockerfile (obscura/ serves several categories,
+# so it has none): the pair is what the build matrix is derived from, and the
 # manifest is what the registry tag comes from.
 connector_dirs() {
   local d
-  for d in */*/; do
+  for d in */ */*/; do
     if [ -f "${d}manifest.yaml" ] && [ -f "${d}Dockerfile" ]; then
       printf '%s\n' "${d%/}"
     fi
@@ -350,7 +351,7 @@ if [ "$build_all" = 0 ]; then
     # has to run the root module's staleness check even though it builds
     # nothing on its own.
     case "$f" in
-      */*/manifest.yaml)
+      */manifest.yaml)
         test["."]=1
         log "$f -> also gate on the manifest sync test"
         ;;

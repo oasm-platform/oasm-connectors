@@ -90,7 +90,8 @@ A multi-module Go monorepo. The root module holds only the manifest tooling; eac
 │   ├── lifecycle/            init → ready → running → shutdown state machine
 │   ├── logging/              leveled logger
 │   └── proto/                connector.proto and the generated stubs in proto/gen
-├── <category>/<connector>/   one module per connector
+├── <category>/<connector>/   one module per connector (obscura/ sits at the top level:
+│                             one browser image for several categories)
 │   ├── manifest.yaml         the connector contract (required)
 │   ├── logo.png              optional icon, inlined into manifest.json
 │   ├── Dockerfile            build context is the repo root
@@ -222,7 +223,7 @@ Every line carries `trace_id` plus `execution_id`, `job_id`, `tool` and `image` 
 6. **Wire `main.go`** — construct the adapter, wrap it, run it, and treat a cancelled context as a clean exit rather than a failure.
 7. **Add tests.** Adapter tests must run without Docker or network: a fake tool binary or an injected client covers parsing, severity mapping, error mapping, and cancellation. Unit-test the adapter, not the SDK.
 8. **Regenerate and verify** — `task manifest && task test`.
-9. **Publish** — via the workflow's manual dispatch (see CI below), which derives the matrix from every `<category>/<slug>/manifest.yaml`.
+9. **Publish** — via the workflow's manual dispatch (see CI below), which derives the matrix from every `<category>/<slug>/manifest.yaml` (and top-level `<name>/manifest.yaml`).
 
 Design notes for the adapter:
 
@@ -331,7 +332,7 @@ A changed path is classified like this:
 
 | Path | Effect |
 | --- | --- |
-| `<category>/<slug>/**` | rebuild and test that connector |
+| `<category>/<slug>/**` or `<name>/**` (a top-level connector such as `obscura/`) | rebuild and test that connector |
 | a build-context input of some connector (`sdk/**` today) | rebuild and test those connectors |
 | `.dockerignore` | rebuild everything — it filters every build context |
 | root module files (`go.mod`, `go.work`, `scripts/**`, `manifest.json`, `Taskfile.yml`) | no image; the root module's tests are the gate |

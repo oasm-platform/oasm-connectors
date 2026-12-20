@@ -7,11 +7,11 @@ FROM h4ckf0r0day/obscura:0.2.9@sha256:75d13c945fd13596575cc26ac256944650834d7dea
 FROM golang:1.27-alpine AS builder
 WORKDIR /src
 COPY sdk/go.mod sdk/go.sum sdk/
-COPY screenshot/obscura/go.mod screenshot/obscura/go.sum screenshot/obscura/
-RUN cd screenshot/obscura && GOWORK=off go mod download
+COPY obscura/go.mod obscura/go.sum obscura/
+RUN cd obscura && GOWORK=off go mod download
 COPY sdk/ sdk/
-COPY screenshot/obscura/ screenshot/obscura/
-RUN cd screenshot/obscura && CGO_ENABLED=0 GOWORK=off go build -trimpath -o /out/connector .
+COPY obscura/ obscura/
+RUN cd obscura && CGO_ENABLED=0 GOWORK=off go build -trimpath -o /out/connector .
 
 # Fonts for `obscura serve --font-dir /fonts`: its built-in set covers Latin,
 # Cyrillic, Vietnamese and Arabic but has no CJK glyphs. A trimmed Noto set

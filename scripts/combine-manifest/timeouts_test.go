@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -23,6 +24,12 @@ func TestEveryManifestTimeoutExceedsWorkerConnectTimeout(t *testing.T) {
 	}
 	if len(paths) == 0 {
 		t.Fatalf("no manifests under %s", root)
+	}
+	// obscura/ is a top-level connector, not <category>/<slug>/: a discovery
+	// that only walks two levels would skip its timeout silently.
+	topLevel := filepath.Join(root, "obscura", "manifest.yaml")
+	if !slices.Contains(paths, topLevel) {
+		t.Errorf("%s not discovered (got %v)", topLevel, paths)
 	}
 	for _, p := range paths {
 		m, err := loadManifest(p)

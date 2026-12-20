@@ -1,4 +1,4 @@
-module github.com/oasm-platform/oasm-connectors/screenshot/obscura
+module github.com/oasm-platform/oasm-connectors/obscura
 
 go 1.26.0
 
@@ -16,4 +16,4 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace github.com/oasm-platform/oasm-connectors/sdk => ../../sdk
+replace github.com/oasm-platform/oasm-connectors/sdk => ../sdk

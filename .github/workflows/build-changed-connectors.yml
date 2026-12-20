@@ -8,7 +8,7 @@ name: Build Changed Connectors
 #
 # How a change is scoped (see .github/scripts/detect-changed-connectors.sh):
 #
-#   <category>/<slug>/**            -> that connector
+#   <category>/<slug>/**, <name>/** -> that connector (obscura/ is top-level)
 #   a build-context input of some    -> those connectors. Derived from each
 #   connector (sdk/ today)              Dockerfile's COPY sources, so a new
 #                                      shared input is picked up automatically
