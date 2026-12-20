@@ -22,7 +22,8 @@ import (
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 )
 
-// Same capture as the built-in Chromium screenshot (worker screenshot.go):
+// Same capture as the worker's former built-in Chromium screenshot tool, so
+// stored screenshots stay comparable:
 // 1920x1080 viewport, JPEG quality 80, 30s navigation timeout.
 const (
 	viewportWidth  = 1920
