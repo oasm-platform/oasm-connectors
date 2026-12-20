@@ -1,9 +1,9 @@
 # Obscura browser connector
 
-One image, `ghcr.io/oasm-platform/connector-obscura`, with the Obscura 0.2.9 (`h4ckf0r0day/obscura`) headless browser in two modes, chosen by `OASM_OBSCURA_MODE` before the SDK starts:
+One image, `ghcr.io/oasm-platform/connector-obscura` (manifest name "Obscura browser", slug `screenshot`), with the Obscura 0.2.9 (`h4ckf0r0day/obscura`) headless browser in two modes, chosen by `OASM_OBSCURA_MODE` before the SDK starts:
 
-- **Job mode** (default): the `screenshot` tool. Captures one web page over CDP via the OASM Worker gRPC bridge. It replaces core's built-in Chromium `screenshot` tool, so the slug is `screenshot` and the finding data is core's `ScreenshotPayload`. Most of this README describes this mode.
-- **Session mode** (`OASM_OBSCURA_MODE=session`): one AI-agent browser. The worker starts a container per agent session and speaks MCP JSON-RPC to Obscura's own server on port 3000. See [Session mode](#session-mode).
+- **Job mode** (default): the `screenshot` tool. Captures one web page over CDP via the OASM Worker gRPC bridge. It replaced the worker's former built-in Chromium `screenshot` tool, so the slug stays `screenshot` (tool row, workflows and job history are kept) and the finding data is core's `ScreenshotPayload`. Most of this README describes this mode.
+- **Session mode** (`OASM_OBSCURA_MODE=session`): one AI-agent browser. The worker starts a container per agent session and speaks MCP JSON-RPC to Obscura's own server on port 3000; the worker no longer ships a browser of its own. See [Session mode](#session-mode).
 
 ## Requirements
 
@@ -82,6 +82,8 @@ No SDK, no gateway, no job. The worker starts the container with Init=false (the
   [--allow-private-network --proxy socks5h://127.0.0.1:<relay port>]   # only behind the egress proxy
 env: the job-mode allowlist (those set) + OBSCURA_MCP_TOKEN
 ```
+
+The worker, not the adapter, owns the session lifecycle: it starts a container on an agent's first browser call (1 CPU, 1 GiB, agent lane, outside the connector job budget), runs at most 8 per worker, removes one after 10 minutes idle, on `browser_close`, when the subagent run that owns it ends, and on worker shutdown, and takes a screenshot through `browser_screenshot` after each action for the user's live view. On a sandboxed worker the egress proxy lets sessions reach public addresses only. Details: `docs/worker/browser.md` in open-asm.
 
 The egress credential stays in the adapter exactly as in job mode: Obscura gets the credential-free loopback relay, never `ALL_PROXY`, and the adapter is non-dumpable. Obscura 0.2.9 keeps one browser per process and sets no `Mcp-Session-Id`, so one container is one session. The adapter runs until SIGTERM/SIGINT (exit 0) or until Obscura exits (exit 1, whatever Obscura's status: the session is gone). Either way it closes the relay, kills Obscura's process group and, as PID 1, every other process in the container.
 
