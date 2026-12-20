@@ -56,6 +56,9 @@ func TestAgentBrowserToolsIT(t *testing.T) {
 			addr = strings.TrimSpace(line)
 		}
 	}
+	if addr == "" {
+		t.Fatalf("no 127.0.0.1 port published for 3000/tcp\n%s", logs(name))
+	}
 	endpoint := "http://" + addr + "/mcp"
 
 	initReq := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"oasm-it","version":"0"}}}`
