@@ -1,6 +1,9 @@
-# Screenshot Connector (Obscura)
+# Obscura browser connector
 
-Captures one web page with the Obscura 0.2.9 (`h4ckf0r0day/obscura`) headless browser over CDP via the OASM Worker gRPC bridge. It replaces core's built-in Chromium `screenshot` tool, so the slug is `screenshot` and the finding data is core's `ScreenshotPayload`. The image is published as `ghcr.io/oasm-platform/connector-obscura`.
+One image, `ghcr.io/oasm-platform/connector-obscura`, with the Obscura 0.2.9 (`h4ckf0r0day/obscura`) headless browser in two modes, chosen by `OASM_OBSCURA_MODE` before the SDK starts:
+
+- **Job mode** (default): the `screenshot` tool. Captures one web page over CDP via the OASM Worker gRPC bridge. It replaces core's built-in Chromium `screenshot` tool, so the slug is `screenshot` and the finding data is core's `ScreenshotPayload`. Most of this README describes this mode.
+- **Session mode** (`OASM_OBSCURA_MODE=session`): one AI-agent browser. The worker starts a container per agent session and speaks MCP JSON-RPC to Obscura's own server on port 3000. See [Session mode](#session-mode).
 
 ## Requirements
 
@@ -64,10 +67,36 @@ The worker proxy answers a policy denial, an unresolvable name, and an unreachab
 
 The default is `memory: 1Gi`. A simple page peaks around 45 MiB, but real sites use far more: in the end-to-end run github.com peaked at ~504 MiB and aljazeera.net at ~1.5 GiB (OOM-killed at 512 MiB). 1Gi covers most sites; very heavy pages need a higher memory limit. A page beyond the limit gets obscura OOM-killed; the adapter survives and fails the job with an error that says to raise the memory limit.
 
+## Session mode
+
+No SDK, no gateway, no job. The worker starts the container with Init=false (the adapter is PID 1) on its internal connector network and sets:
+
+| env | mandatory | description |
+|-----|-----------|-------------|
+| `OASM_OBSCURA_MODE` | yes | `session`; any other value runs job mode |
+| `OBSCURA_MCP_TOKEN` | yes | At least 64 hex characters (32 random bytes). Obscura requires it as `Authorization: Bearer` on every request (401 without). Missing, short or not hex: the adapter exits 1 before starting Obscura |
+| `ALL_PROXY` | no | Egress proxy, as in job mode. Unset means direct, with Obscura's SSRF guard on (local runs only) |
+
+```
+/obscura mcp --http --host 0.0.0.0 --port 3000 --font-dir /fonts \
+  [--allow-private-network --proxy socks5h://127.0.0.1:<relay port>]   # only behind the egress proxy
+env: the job-mode allowlist (those set) + OBSCURA_MCP_TOKEN
+```
+
+The egress credential stays in the adapter exactly as in job mode: Obscura gets the credential-free loopback relay, never `ALL_PROXY`, and the adapter is non-dumpable. Obscura 0.2.9 keeps one browser per process and sets no `Mcp-Session-Id`, so one container is one session. The adapter runs until SIGTERM/SIGINT (exit 0) or until Obscura exits (exit 1, whatever Obscura's status: the session is gone). Either way it closes the relay, kills Obscura's process group and, as PID 1, every other process in the container.
+
 ## Testing
 
 ```bash
 GOWORK=off go test -race -count=1 ./...
 ```
 
-Tests use `testdata/fake-obscura`, a fake `obscura serve` (ready file + CDP websocket) whose error texts are copied from obscura 0.2.9. Re-check them against the real binary when bumping the version.
+Tests use `testdata/fake-obscura`, a fake `obscura serve` (ready file + CDP websocket) and `obscura mcp` (a process that stays up or exits) whose error texts are copied from obscura 0.2.9. Re-check them against the real binary when bumping the version.
+
+The session-mode integration test runs the real image: a container on an internal Docker network whose only way out is a credentialed SOCKS egress, the target page on a second internal network only the egress joins. It checks `initialize`, `browser_navigate` and `browser_snapshot` through the relay, 401 without the token, that Obscura's `/proc/<pid>/environ` and argv hold no egress credential, and that SIGTERM ends the container with exit 0 within 2 s. Helpers come from `testdata/it-helper`, bind-mounted into containers of the same image.
+
+```bash
+# from the repo root
+docker build -f obscura/Dockerfile -t ghcr.io/oasm-platform/connector-obscura:0.2.9 .
+cd obscura && OBSCURA_IT=1 GOWORK=off go test -count=1 -run TestSessionIT -v .
+```

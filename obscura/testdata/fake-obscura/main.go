@@ -50,6 +50,15 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Error: Font directory does not exist or is not a directory: /fonts")
 		os.Exit(1)
 	}
+	if len(args) > 0 && args[0] == "mcp" {
+		// `obscura mcp --http`: the session tests only need a process that
+		// stays up, or dies when told to.
+		if mode == "mcp-exit" {
+			fmt.Fprintln(os.Stderr, "fake-obscura: mcp server failed")
+			os.Exit(3)
+		}
+		select {}
+	}
 	if len(args) == 0 || args[0] != "serve" {
 		fmt.Fprintln(os.Stderr, "fake-obscura: want serve")
 		os.Exit(2)

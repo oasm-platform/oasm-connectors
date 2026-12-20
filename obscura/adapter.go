@@ -404,6 +404,12 @@ var passEnv = []string{"PATH", "HOME", "XDG_CACHE_HOME", "TZ", "LANG", "SSL_CERT
 // buildEnv is obscura's environment: the allowlisted variables that are set,
 // plus the CDP token and the navigation deadline.
 func buildEnv(base []string, token string) []string {
+	return append(allowedEnv(base), "OBSCURA_CDP_TOKEN="+token, "OBSCURA_NAV_TIMEOUT_MS="+navLimitMS)
+}
+
+// allowedEnv keeps the passEnv variables that are set in base, in passEnv
+// order; a later duplicate wins, as in exec.Cmd.Env.
+func allowedEnv(base []string) []string {
 	have := make(map[string]string, len(base))
 	for _, kv := range base {
 		k, v, _ := strings.Cut(kv, "=")
@@ -415,7 +421,7 @@ func buildEnv(base []string, token string) []string {
 			env = append(env, k+"="+v)
 		}
 	}
-	return append(env, "OBSCURA_CDP_TOKEN="+token, "OBSCURA_NAV_TIMEOUT_MS="+navLimitMS)
+	return env
 }
 
 // upstreamProxy parses ALL_PROXY (socks5h://user:pass@host:port from the
