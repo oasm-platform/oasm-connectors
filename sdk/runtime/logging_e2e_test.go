@@ -2,10 +2,12 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,17 +106,62 @@ func TestExecuteLogsFailureContext(t *testing.T) {
 	srv := newFakeConnectorServer(&pb.ExecuteJob{ExecutionId: "exec-fail", JobId: "job-fail", Tool: "nmap"})
 	t.Setenv("WORKER_GRPC_ADDR", startFakeServer(t, srv))
 
-	_, _ = runRuntime(t, New(connector.New(&fakeAdapter{err: errors.New("fatal: nmap: unrecognized option")})))
+	_, errCh := runRuntime(t, New(connector.New(&fakeAdapter{err: errors.New("fatal: nmap: unrecognized option")})))
 
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(buf.String(), "adapter error") && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	// The outcome line ("execution done: results=0") is written after Done is
+	// sent, so seeing Done or the "adapter error" line is not enough. The fake
+	// server hangs up after Done, and Run returns only once execute finished
+	// logging: wait for that.
+	select {
+	case <-errCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Run to return")
 	}
 	logs := buf.String()
 	for _, want := range []string{"execution_id=exec-fail", "adapter error after 0 result(s)", "unrecognized option", "results=0"} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("failure log missing %q\n--- log ---\n%s", want, logs)
 		}
+	}
+}
+
+// TestRunReturnsAfterExecutionFinishes: when the worker hangs up mid-run, Run
+// must not return while the execution goroutine is still running: its
+// outcome would be logged (or lost) after the caller considers the stream
+// finished, and the process may exit first.
+func TestRunReturnsAfterExecutionFinishes(t *testing.T) {
+	t.Setenv("EXECUTION_ID", "exec-hangup")
+
+	srv := newFakeConnectorServer(&pb.ExecuteJob{ExecutionId: "exec-hangup", JobId: "job-hangup", Tool: "nmap"})
+	srv.resultsBeforeClose = 1
+	t.Setenv("WORKER_GRPC_ADDR", startFakeServer(t, srv))
+
+	adapter := &slowAdapter{}
+	_, errCh := runRuntime(t, New(connector.New(adapter)))
+	select {
+	case <-errCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Run to return")
+	}
+	if !adapter.finished.Load() {
+		t.Fatal("Run returned while the execution was still running")
+	}
+}
+
+// slowAdapter emits one finding, then keeps running past the worker hang-up.
+type slowAdapter struct{ finished atomic.Bool }
+
+func (a *slowAdapter) Validate(context.Context, map[string]any) error { return nil }
+func (a *slowAdapter) Execute(ctx context.Context, _ map[string]any, out chan<- connector.Finding) error {
+	defer a.finished.Store(true)
+	out <- connector.Finding{Name: "open tcp/80", Severity: "info", MatchedAt: "example.com:80"}
+	// Outlive the batch flush (250ms) and the hang-up it triggers, unless
+	// cancelled.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(time.Second):
+		return nil
 	}
 }
 
