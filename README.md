@@ -118,6 +118,7 @@ Written by hand, validated at aggregation time. Unknown fields are rejected, so 
 | --- | --- | --- |
 | `name` | yes | Human display name. Free-form, may contain spaces and uppercase. |
 | `slug` | yes | System-wide unique ID, `^[a-z0-9-]+$`. Drives container naming. |
+| `formerSlugs` | no | Slugs the connector used to have, same format as `slug`, none equal to its own slug or another connector's. Core keeps the tool rows of those names (their jobs, findings and saved workflows reference them) and resolves them to this connector instead of deleting them. Rename a connector by changing `slug` and listing the old one here; never just change `slug`, which deletes the old tool and its data. |
 | `version` | yes | Version of the wrapped tool. Used as the default image tag. |
 | `image` | yes | Fully qualified image reference for the build. CI publishes under its repository name, normally `connector-<slug>`. |
 | `author` | yes | Maintainer. |

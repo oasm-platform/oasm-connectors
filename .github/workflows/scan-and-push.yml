@@ -40,8 +40,8 @@ on:
       image:
         description: >-
           GHCR repository name from the manifest image, e.g. connector-obscura.
-          Usually connector-<slug>, but not always: the screenshot connector
-          ships as connector-obscura.
+          Usually connector-<slug>, but not always: an image keeps its name when its
+          connector is renamed (obscura was once `screenshot`).
         required: true
         type: string
       tag:

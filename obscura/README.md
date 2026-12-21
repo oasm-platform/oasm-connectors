@@ -1,8 +1,8 @@
 # Obscura browser connector
 
-One image, `ghcr.io/oasm-platform/connector-obscura` (manifest name "Obscura browser", slug `screenshot`), with the Obscura 0.2.9 (`h4ckf0r0day/obscura`) headless browser in two modes, chosen by `OASM_OBSCURA_MODE` before the SDK starts:
+One image, `ghcr.io/oasm-platform/connector-obscura` (manifest name "Obscura browser", slug `obscura`, formerly `screenshot`), with the Obscura 0.2.9 (`h4ckf0r0day/obscura`) headless browser in two modes, chosen by `OASM_OBSCURA_MODE` before the SDK starts:
 
-- **Job mode** (default): the `screenshot` tool. Captures one web page over CDP via the OASM Worker gRPC bridge. It replaced the worker's former built-in Chromium `screenshot` tool, so the slug stays `screenshot` (tool row, workflows and job history are kept) and the finding data is core's `ScreenshotPayload`. Most of this README describes this mode.
+- **Job mode** (default): the `screenshot` capability (category). Captures one web page over CDP via the OASM Worker gRPC bridge. It replaced the worker's former built-in Chromium `screenshot` tool. The connector was first published under the slug `screenshot`; `formerSlugs: [screenshot]` makes core keep that tool row (so job history, findings and saved workflows still work) and resolve it to this connector, while new workflows run `obscura`. The finding data is core's `ScreenshotPayload`. Most of this README describes this mode.
 - **Session mode** (`OASM_OBSCURA_MODE=session`): one AI-agent browser. The worker starts a container per agent session and speaks MCP JSON-RPC to Obscura's own server on port 3000; the worker no longer ships a browser of its own. See [Session mode](#session-mode).
 
 ## Requirements

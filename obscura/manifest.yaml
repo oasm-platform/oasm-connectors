@@ -1,5 +1,6 @@
 name: Obscura browser
-slug: screenshot
+slug: obscura
+formerSlugs: [screenshot]
 version: 0.2.9
 image: ghcr.io/oasm-platform/connector-obscura:0.2.9
 author: 'oasm'

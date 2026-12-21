@@ -231,7 +231,8 @@ manifest_field() { # dir field
 # image_name prints the repository name of the manifest's `image:`
 # (ghcr.io/oasm-platform/connector-obscura:0.2.9 -> connector-obscura), which
 # is what the image is published as. It can differ from the slug: the
-# screenshot connector keeps slug `screenshot` and ships connector-obscura.
+# image keeps its name when a connector is renamed (formerSlugs): obscura was
+# once `screenshot` and still ships connector-obscura.
 # Falls back to connector-<slug> when the manifest has no image.
 image_name() { # dir slug
   local ref name
