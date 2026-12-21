@@ -120,6 +120,7 @@ var (
 	allowedCapabilities = map[string]string{
 		"subdomains": "subdomains", "http_probe": "http_probe", "ports_scanner": "ports_scanner",
 		"vulnerabilities": "vulnerabilities", "screenshot": "screenshot", "url_discovery": "url_discovery",
+		"browser": "browser",
 		// Repository scanners (GIT_ORG targets) report findings as vulnerabilities.
 		"secrets": "vulnerabilities", "sca": "vulnerabilities", "sast": "vulnerabilities",
 	}

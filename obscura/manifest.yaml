@@ -3,6 +3,7 @@ slug: screenshot
 version: 0.2.9
 image: ghcr.io/oasm-platform/connector-obscura:0.2.9
 author: 'oasm'
+homepage: 'https://obscura.sh'
 pricingTier: [free]
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
@@ -24,6 +25,13 @@ capabilities:
           examples: ['https://example.com', 'http://203.0.113.10:8080']
           ui:placeholder: 'https://example.com'
       additionalProperties: false
+  # Catalogue label for the agent browser. The platform has no job path for this
+  # category yet, so the adapter refuses a job that asks for it. Kept after
+  # `screenshot` so that stays the default and old workflows run as before.
+  - name: browser
+    targetTypes: [domain, ip, cidr]
+    inputs: [web]
+    produces: []
 egress: proxy
 agentTool: false
 # The agent browser: one container per agent session runs `obscura mcp --http`

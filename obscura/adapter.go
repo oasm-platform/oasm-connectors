@@ -54,9 +54,24 @@ var (
 // Adapter screenshots one web URL with obscura.
 type Adapter struct{}
 
-func (Adapter) Validate(_ context.Context, inputs map[string]any) error {
+func (Adapter) Validate(ctx context.Context, inputs map[string]any) error {
+	if err := checkCategory(ctx); err != nil {
+		return err
+	}
 	_, err := targetURL(inputs)
 	return err
+}
+
+// checkCategory refuses a job of any category but screenshot. The manifest also
+// declares `browser`, but only so the catalogue can label the connector (the
+// agent browser runs in session mode, not as a job); the platform has no job
+// path for it, so such a job is a mistake and must not silently screenshot.
+// An empty category (older core) means the default, screenshot.
+func checkCategory(ctx context.Context) error {
+	if c := connector.Category(ctx); c != "" && c != "screenshot" {
+		return fmt.Errorf("unsupported category %q (this connector runs jobs as screenshot only)", c)
+	}
+	return nil
 }
 
 // targetURL returns the target as one absolute http(s) URL. Lists,
@@ -96,6 +111,9 @@ func targetURL(inputs map[string]any) (string, error) {
 // renders as boxes.
 func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- connector.Finding) error {
 	gen := runGen.Add(1)
+	if err := checkCategory(ctx); err != nil {
+		return err
+	}
 	target, err := targetURL(inputs)
 	if err != nil {
 		return err

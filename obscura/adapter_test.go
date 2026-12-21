@@ -100,6 +100,30 @@ func payloadOf(t *testing.T, fs []connector.Finding) map[string]string {
 	return m
 }
 
+// The manifest declares a `browser` capability for the catalogue only; the
+// platform has no job path for it, so a job of that category must fail loudly
+// instead of silently taking a screenshot.
+func TestRejectsNonScreenshotCategory(t *testing.T) {
+	inputs := map[string]any{"target": "https://example.com"}
+	for _, category := range []string{"", "screenshot"} {
+		ctx := connector.WithCategory(context.Background(), category)
+		if err := (Adapter{}).Validate(ctx, inputs); err != nil {
+			t.Errorf("Validate(category %q) = %v, want ok", category, err)
+		}
+	}
+	ctx := connector.WithCategory(context.Background(), "browser")
+	err := (Adapter{}).Validate(ctx, inputs)
+	if err == nil || !strings.Contains(err.Error(), `category "browser"`) {
+		t.Fatalf("Validate(browser) err = %v, want a category error", err)
+	}
+	if strings.HasPrefix(err.Error(), "retryable") {
+		t.Errorf("category error must not be retryable: %v", err)
+	}
+	if err := (Adapter{}).Execute(ctx, inputs, make(chan connector.Finding, 1)); err == nil {
+		t.Fatal("Execute(browser) = nil, want a category error")
+	}
+}
+
 func TestValidateTarget(t *testing.T) {
 	for _, tc := range []struct {
 		in string

@@ -728,6 +728,25 @@ func TestMultipleCapabilitiesWithSharedAnchor(t *testing.T) {
 	}
 }
 
+func TestScreenshotAndBrowserCapabilitiesCoexist(t *testing.T) {
+	m, err := loadYAML(t, strings.Replace(validYAML, validCapabilityYAML, `capabilities:
+  - name: screenshot
+    targetTypes: [domain, ip, cidr]
+    inputs: [web]
+    produces: []
+  - name: browser
+    targetTypes: [domain, ip, cidr]
+    inputs: [web]
+    produces: []
+`, 1))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if m.Capabilities[0].Name != "screenshot" || m.Capabilities[1].Name != "browser" {
+		t.Fatalf("names = %+v", m.Capabilities)
+	}
+}
+
 func TestCapabilityRequiresTargetTypes(t *testing.T) {
 	_, err := loadYAML(t, strings.Replace(validYAML, "    targetTypes: [domain, ip, cidr]\n", "", 1))
 	if err == nil || !strings.Contains(err.Error(), `capability "vulnerabilities": at least one targetType required`) {
