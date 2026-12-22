@@ -8,8 +8,8 @@ homepage: 'https://obscura.sh'
 pricingTier: [free]
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'Web service screenshots and the AI agent''s browser'
-description: 'The Obscura headless browser, in two roles. As the screenshot tool it renders one web URL through the worker egress proxy and returns a 1920x1080 JPEG of the loaded page. A page that does not load within 30 seconds yields an empty screenshot; an egress proxy failure is retried. The 1Gi memory default covers most sites; very heavy pages can need more, and a browser that runs out of memory fails the job with an error saying so. As the AI agent browser the worker starts one container per agent session and drives it through Obscura''s own MCP server (navigate, snapshot, click, fill, ...), with the same egress proxy.'
+shortDescription: 'Lightweight headless browser for screenshots and AI agents'
+description: 'Obscura is an open-source headless browser written in Rust, built for AI agents and web automation. It loads pages like a real browser, runs their JavaScript and captures what a visitor would see, while starting faster and using less memory than Chrome. Use it to take screenshots of your web services for a quick visual overview, or give an AI agent its own browser to open pages, read content, click through menus and fill in forms.'
 capabilities:
   - name: screenshot
     targetTypes: [domain, ip, cidr]

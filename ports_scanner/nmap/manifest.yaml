@@ -8,8 +8,8 @@ egress: direct
 homepage: 'https://nmap.org'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'TCP/UDP port scanner and CVE detection'
-description: 'Scans a single host with Nmap (Nmap Security Scanner) and streams every open port as a finding for port scanning: one finding per protocol/port with its Nmap service name, product and version. For vulnerabilities it adds service version detection and the vulners NSE script and streams one finding per CVE matched to a detected service version. Unprivileged TCP connect scan; requires no raw sockets.'
+shortDescription: 'Port scanning, service detection and CVE lookup'
+description: 'Nmap is the classic open-source network scanner, trusted by administrators and security professionals for more than two decades. It finds open ports and identifies the service, product and version running behind each one. It can also match the detected versions against known CVEs, so you see both what is exposed and what may be vulnerable.'
 capabilities:
   - name: ports_scanner
     targetTypes: [domain, ip, cidr]
