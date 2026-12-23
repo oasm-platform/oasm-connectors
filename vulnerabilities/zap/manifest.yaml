@@ -7,8 +7,8 @@ pricingTier: [free]
 homepage: 'https://www.zaproxy.org'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'OWASP ZAP dynamic web application scanner'
-description: 'Runs OWASP ZAP (Zed Attack Proxy) against a target web application using the Automation Framework, then streams the discovered alerts back to the Worker as normalized findings.'
+shortDescription: 'Dynamic security testing for web applications'
+description: 'ZAP (Zed Attack Proxy) is one of the most popular open-source web application scanners in the world. It explores a running application and looks for issues such as missing security headers, insecure cookies and information leaks. A full scan goes further and actively tests for flaws such as SQL injection and cross-site scripting. Use it to test your web applications the way an attacker would.'
 capabilities:
   - name: vulnerabilities
     targetTypes: [domain, ip, cidr]

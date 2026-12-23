@@ -7,8 +7,8 @@ pricingTier: [free]
 homepage: 'https://cirt.net/Nikto2'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'Signature-based web server and CGI scanner'
-description: 'Scans a web server for 7,000+ known issues: dangerous files and CGIs, outdated server software, missing security headers, and version-specific flaws. Each finding is classified from Nikto''s own test database and correlated with CVE references.'
+shortDescription: 'Web server scanner for dangerous files and misconfigurations'
+description: 'Nikto is a long-standing open-source web server scanner. It checks for more than 7,000 known issues, including dangerous files and scripts, outdated server software, missing security headers and version-specific problems, with CVE references where available. Use it for a quick and broad health check of any web server.'
 capabilities:
   - name: vulnerabilities
     targetTypes: [domain, ip, cidr]

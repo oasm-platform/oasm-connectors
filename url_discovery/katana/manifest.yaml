@@ -7,8 +7,8 @@ pricingTier: [free]
 homepage: 'https://github.com/projectdiscovery/katana'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'Web crawler and endpoint discovery'
-description: 'Crawls a target website with Katana (ProjectDiscovery) up to a configurable depth and streams every discovered HTTP/HTTPS URL as a finding for URL discovery.'
+shortDescription: 'Fast web crawler for URL and endpoint discovery'
+description: 'Katana is a fast web crawler from ProjectDiscovery, made for security testing and automation. It follows links through a website to the depth you choose and collects the pages and endpoints it finds along the way. Use it to map the structure of a web application and build a list of URLs for further testing.'
 capabilities:
   - name: url_discovery
     targetTypes: [domain]

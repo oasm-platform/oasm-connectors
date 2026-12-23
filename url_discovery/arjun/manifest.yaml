@@ -7,8 +7,8 @@ pricingTier: [free]
 homepage: 'https://github.com/s0md3v/Arjun'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'HTTP parameter discovery'
-description: 'Discovers hidden HTTP parameters for a URL using Arjun, probing a wordlist of parameter names against the target and reporting every parameter the endpoint responds to.'
+shortDescription: 'Hidden HTTP parameter discovery'
+description: 'Arjun finds hidden HTTP parameters that a web page or API accepts but does not advertise. It tests large lists of common parameter names in a small number of requests and reports the ones that change the response. It supports GET, POST, JSON and XML requests. Use it to uncover forgotten debug options and untested inputs before looking for injection or logic flaws.'
 capabilities:
   - name: url_discovery
     targetTypes: [domain, ip, cidr]

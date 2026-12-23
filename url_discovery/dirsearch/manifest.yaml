@@ -1,4 +1,4 @@
-name: dirsearch - Web Path Scanner
+name: Dirsearch - Web Path Scanner
 slug: dirsearch
 version: 0.5.0
 image: ghcr.io/oasm-platform/connector-dirsearch:0.5.0
@@ -8,7 +8,7 @@ homepage: 'https://github.com/maurosoria/dirsearch'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
 shortDescription: 'Brute-force web path and file discovery'
-description: 'Discovers hidden files, directories and endpoints on a web target by brute-forcing paths from a wordlist with dirsearch, filtering by status code and file extension.'
+description: 'Dirsearch is a well-known web path scanner that uncovers files and directories not linked from a website. It tries paths from a wordlist, with the file extensions and status codes you choose, and reports what exists. Use it to find admin panels, backups, configuration files and other content that should not be public.'
 capabilities:
   - name: url_discovery
     targetTypes: [domain, ip, cidr]

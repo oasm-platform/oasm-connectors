@@ -1,4 +1,4 @@
-name: naabu - Port Scanner
+name: Naabu - Port Scanner
 slug: naabu
 version: 2.8.0
 image: ghcr.io/oasm-platform/connector-naabu:2.8.0
@@ -7,8 +7,8 @@ pricingTier: [free]
 homepage: 'https://github.com/projectdiscovery/naabu'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'Fast TCP port discovery with naabu'
-description: 'Scans a single host with naabu (ProjectDiscovery) using TCP connect probes routed through the platform egress proxy, and streams one finding per open port. Scans the top 100 ports by default; choose the top 1000, all ports, or an explicit port list.'
+shortDescription: 'Fast and simple TCP port discovery'
+description: 'Naabu is a fast, lightweight port scanner from ProjectDiscovery, written in Go. It quickly finds the open TCP ports on a host, from the 100 most common ports to the full range or a list of your own. Use it as a first step in reconnaissance to see which services are exposed before looking deeper with other tools.'
 capabilities:
   - name: ports_scanner
     targetTypes: [domain, ip, cidr]
