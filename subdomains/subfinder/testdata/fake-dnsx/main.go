@@ -9,7 +9,7 @@ import (
 )
 
 // fake-dnsx mimics `dnsx -json`: reads names from stdin and prints one JSON
-// record per resolvable name. Shapes copied from real dnsx v1.2.3 output.
+// record per resolvable name. Shapes copied from real dnsx v1.3.1 output.
 func main() {
 	if f := os.Getenv("FAKE_DNSX_ARGS_FILE"); f != "" {
 		raw, _ := json.Marshal(os.Args[1:])
@@ -53,9 +53,7 @@ func main() {
 			fmt.Println(`{"host":"example.com","ttl":300,"resolver":["127.0.0.1:5353"],"a":["93.184.216.34"],"aaaa":["2606:2800:21f:cb07:6820:80da:af6b:8b2c"],"mx":["mail.example.com"],"soa":[{"name":"example.com","ns":"ns1.example.com","mailbox":"hostmaster.example.com","serial":1,"refresh":7200,"retry":900,"expire":1209600,"minttl":86400},{"name":"example.com","ns":"ns2.example.com","mailbox":"hostmaster.example.com","serial":1,"refresh":7200,"retry":900,"expire":1209600,"minttl":86400}],"ns":["ns1.example.com","ns2.example.com"],"txt":["v=spf1 -all"],"status_code":"NOERROR","timestamp":"2026-12-15T15:21:35+09:00"}`)
 		case "www.example.com":
 			fmt.Println(`{"host":"www.example.com","ttl":3555,"resolver":["127.0.0.1:5353"],"a":["93.184.216.34"],"cname":["example.com"],"status_code":"NOERROR","timestamp":"2026-12-15T15:21:36+09:00"}`)
-		default:
-			// Unresolvable name: dnsx -json still prints a record, with no data.
-			fmt.Printf(`{"host":%q,"resolver":["127.0.0.1:5353"],"status_code":"NXDOMAIN","timestamp":"2026-12-15T15:21:37+09:00"}`+"\n", n)
+			// Any other name does not resolve: dnsx prints nothing for it.
 		}
 	}
 }
