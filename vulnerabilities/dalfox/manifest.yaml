@@ -8,7 +8,7 @@ homepage: 'https://dalfox.hahwul.com'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
 shortDescription: 'Parameter analysis and XSS scanning (reflected, DOM, stored, blind)'
-description: 'Analyzes a URL''s parameters, mines hidden ones, and tests them for cross-site scripting with context-aware payloads: DOM verification on the parsed response, JavaScript AST source-to-sink analysis for DOM XSS, stored and blind XSS, and WAF fingerprinting with bypass. Optionally reports outdated, known-vulnerable JavaScript libraries.'
+description: 'Dalfox is a powerful open-source scanner focused on cross-site scripting (XSS). It analyzes the parameters of a URL, looks for hidden ones and tests them with payloads adapted to where the input appears in the page. It covers reflected, stored, DOM-based and blind XSS, verifies findings to reduce false positives, and can detect and work around web application firewalls.'
 capabilities:
   - name: vulnerabilities
     targetTypes: [domain, ip, cidr]

@@ -197,7 +197,10 @@ detect_between() { detect --root "$REPO" --base "$BASE_SHA" --head HEAD; }
 test_dirs() { printf '%s\n' "$TEST_DIRS" | sed '/^$/d' | LC_ALL=C sort | tr '\n' ' '; }
 stderr() { cat "$ERR"; }
 
-entry() { printf '{"dir":"%s","slug":"%s","version":"%s","tag":"%s"}' "$1" "$2" "$3" "${4:-$3}"; }
+entry() { # dir slug version [tag] [image name]
+  printf '{"dir":"%s","slug":"%s","version":"%s","tag":"%s","image":"%s"}' \
+    "$1" "$2" "$3" "${4:-$3}" "${5:-connector-$2}"
+}
 
 matrix_of() {
   local out="" sep="" e
@@ -308,6 +311,38 @@ git -C "$REPO" add -A
 git -C "$REPO" commit -qm "openvas: first cut"
 detect_between
 check "matrix" "$(matrix_of "$(entry vulnerabilities/openvas openvas 22.4.0)")" "$MATRIX"
+
+start "the image name comes from the manifest image, not the slug"
+new_repo
+write_connector "obscura" "screenshot" "0.2.9"
+printf 'name: Obscura browser\nslug: screenshot\nversion: 0.2.9\nimage: ghcr.io/oasm-platform/connector-obscura:0.2.9\n' \
+  >"$REPO/obscura/manifest.yaml"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "obscura: connector"
+SUMMARY="$TMPROOT/summary-image.md"
+: >"$SUMMARY"
+GITHUB_STEP_SUMMARY="$SUMMARY" detect_between
+check "matrix" "$(matrix_of "$(entry obscura screenshot 0.2.9 0.2.9 connector-obscura)")" "$MATRIX"
+# shellcheck disable=SC2016 # the backticks are Markdown code spans
+check_contains "summary names the published image" "$(cat "$SUMMARY")" '`connector-obscura:0.2.9`'
+
+start "a top-level connector is a connector too: its manifest gates the sync test, the SDK rebuilds it"
+new_repo
+write_connector "obscura" "screenshot" "0.2.9"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "obscura: connector"
+BASE_SHA="$(git -C "$REPO" rev-parse HEAD)"
+sed -i 's/^version: 0\.2\.9$/version: 0.2.10/' "$REPO/obscura/manifest.yaml"
+git -C "$REPO" commit -qam "obscura: bump"
+detect_between
+check "matrix" "$(matrix_of "$(entry obscura screenshot 0.2.10)")" "$MATRIX"
+check "manifest sync gate runs too" ". obscura " "$(test_dirs)"
+BASE_SHA="$(git -C "$REPO" rev-parse HEAD)"
+printf '// sdk change\n' >>"$REPO/sdk/connector/connector.go"
+git -C "$REPO" commit -qam "sdk: change"
+detect_between
+check "sdk change selects every connector" "true" "$BUILD_ALL"
+check_contains "obscura rebuilt with the rest" "$MATRIX" '"dir":"obscura"'
 
 start "a deleted connector is reported, not built"
 new_repo

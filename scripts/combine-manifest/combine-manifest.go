@@ -28,7 +28,11 @@ type Manifest struct {
 	Name string `yaml:"name"          json:"name"`
 	// Slug is the system-wide unique identifier (lowercase, [a-z0-9-]).
 	// Name is the human display name and may contain spaces/uppercase.
-	Slug             string   `yaml:"slug"          json:"slug"`
+	Slug string `yaml:"slug"          json:"slug"`
+	// FormerSlugs are the slugs this connector used to have. Core keeps the tool
+	// rows of those names (their jobs, findings and saved workflows reference
+	// them) and resolves them to this connector instead of deleting them.
+	FormerSlugs      []string `yaml:"formerSlugs,omitempty" json:"formerSlugs,omitempty"`
 	Version          string   `yaml:"version"       json:"version"`
 	Image            string   `yaml:"image"         json:"image"`
 	Author           string   `yaml:"author"        json:"author"`
@@ -43,7 +47,9 @@ type Manifest struct {
 	// target types it may scan and, optionally, its own inputs schema.
 	Capabilities []Capability `yaml:"capabilities"  json:"capabilities"`
 	// AgentTool exposes this connector as a callable tool to the OASM AI agent.
-	AgentTool        bool           `yaml:"agentTool,omitempty" json:"agentTool,omitempty"`
+	AgentTool bool `yaml:"agentTool,omitempty" json:"agentTool,omitempty"`
+	// AgentBrowser makes the connector the AI agent's browser (see AgentBrowser).
+	AgentBrowser     *AgentBrowser  `yaml:"agentBrowser,omitempty" json:"agentBrowser,omitempty"`
 	ConfigSchema     map[string]any `yaml:"configSchema,omitempty"    json:"configSchema,omitempty"`
 	ResourceDefaults map[string]any `yaml:"resourceDefaults,omitempty" json:"resourceDefaults,omitempty"`
 	// Egress is how the container reaches targets: "proxy" (default, omitted)
@@ -118,6 +124,7 @@ var (
 	allowedCapabilities = map[string]string{
 		"subdomains": "subdomains", "http_probe": "http_probe", "ports_scanner": "ports_scanner",
 		"vulnerabilities": "vulnerabilities", "screenshot": "screenshot", "url_discovery": "url_discovery",
+		"browser": "browser",
 		// Repository scanners (GIT_ORG targets) report findings as vulnerabilities.
 		"secrets": "vulnerabilities", "sca": "vulnerabilities", "sast": "vulnerabilities",
 	}
@@ -156,6 +163,18 @@ func validate(m *Manifest, path string) error {
 	}
 	if !nameRe.MatchString(m.Slug) {
 		return fmt.Errorf("invalid slug %q (must match ^[a-z0-9-]+$)", m.Slug)
+	}
+	formerSeen := make(map[string]bool, len(m.FormerSlugs))
+	for _, former := range m.FormerSlugs {
+		switch {
+		case !nameRe.MatchString(former):
+			return fmt.Errorf("invalid former slug %q (must match ^[a-z0-9-]+$)", former)
+		case former == m.Slug:
+			return fmt.Errorf("former slug %q is the connector's own slug", former)
+		case formerSeen[former]:
+			return fmt.Errorf("duplicate former slug %q", former)
+		}
+		formerSeen[former] = true
 	}
 	if m.Version == "" {
 		return fmt.Errorf("version required")
@@ -365,6 +384,11 @@ func loadManifest(path string) (*Manifest, error) {
 	if err := validate(&m, path); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if m.AgentBrowser != nil {
+		if err := loadAgentBrowser(m.AgentBrowser, filepath.Dir(path)); err != nil {
+			return nil, fmt.Errorf("%s: agentBrowser: %w", path, err)
+		}
+	}
 	if logoPath := filepath.Join(filepath.Dir(path), "logo.png"); fileExists(logoPath) {
 		logo, err := loadLogo(logoPath)
 		if err != nil {
@@ -443,6 +467,14 @@ func run(root, out string) error {
 		}
 		seen[m.Slug] = p
 		connectors = append(connectors, m)
+	}
+	// A former slug is still a tool name in core: no other connector may use it.
+	for _, m := range connectors {
+		for _, former := range m.FormerSlugs {
+			if p, taken := seen[former]; taken {
+				return fmt.Errorf("former slug %q of %s is the slug of the connector in %s", former, m.Slug, p)
+			}
+		}
 	}
 	sort.Slice(connectors, func(i, j int) bool { return connectors[i].Name < connectors[j].Name })
 

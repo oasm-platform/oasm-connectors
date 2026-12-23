@@ -728,6 +728,65 @@ func TestMultipleCapabilitiesWithSharedAnchor(t *testing.T) {
 	}
 }
 
+func TestScreenshotAndBrowserCapabilitiesCoexist(t *testing.T) {
+	m, err := loadYAML(t, strings.Replace(validYAML, validCapabilityYAML, `capabilities:
+  - name: screenshot
+    targetTypes: [domain, ip, cidr]
+    inputs: [web]
+    produces: []
+  - name: browser
+    targetTypes: [domain, ip, cidr]
+    inputs: [web]
+    produces: []
+`, 1))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if m.Capabilities[0].Name != "screenshot" || m.Capabilities[1].Name != "browser" {
+		t.Fatalf("names = %+v", m.Capabilities)
+	}
+}
+
+func TestFormerSlugsAreKept(t *testing.T) {
+	m, err := loadYAML(t, strings.Replace(validYAML, "slug: nuclei\n", "slug: nuclei-next\nformerSlugs: [nuclei, nuclei-old]\n", 1))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := m.FormerSlugs; len(got) != 2 || got[0] != "nuclei" || got[1] != "nuclei-old" {
+		t.Fatalf("formerSlugs = %v", got)
+	}
+}
+
+func TestFormerSlugsRejects(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"bad format": {"formerSlugs: [Nuclei]\n", `invalid former slug "Nuclei"`},
+		"own slug":   {"formerSlugs: [nuclei]\n", `former slug "nuclei" is the connector's own slug`},
+		"duplicate":  {"formerSlugs: [old, old]\n", `duplicate former slug "old"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := loadYAML(t, strings.Replace(validYAML, "slug: nuclei\n", "slug: nuclei\n"+tc.yaml, 1))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// A former slug is a name core still has a row for: another connector must not
+// take it, or two connectors would answer to one tool.
+func TestRunRejectsFormerSlugOfAnotherConnector(t *testing.T) {
+	root := t.TempDir()
+	out := filepath.Join(root, "manifest.json")
+	writeManifest(t, filepath.Join(root, "vulnerabilities", "a"), validYAML)
+	other := strings.Replace(validYAML, "slug: nuclei\n", "slug: wpscan\nformerSlugs: [nuclei]\n", 1)
+	other = strings.Replace(other, `"Nuclei Scanner"`, `"WPScan Scanner"`, 1)
+	writeManifest(t, filepath.Join(root, "discovery", "b"), other)
+	err := run(root, out)
+	if err == nil || !strings.Contains(err.Error(), `former slug "nuclei"`) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestCapabilityRequiresTargetTypes(t *testing.T) {
 	_, err := loadYAML(t, strings.Replace(validYAML, "    targetTypes: [domain, ip, cidr]\n", "", 1))
 	if err == nil || !strings.Contains(err.Error(), `capability "vulnerabilities": at least one targetType required`) {

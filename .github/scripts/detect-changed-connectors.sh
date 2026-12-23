@@ -9,7 +9,7 @@
 #
 # How a changed path is classified, in order:
 #
-#   1. inside a `<category>/<slug>/` connector  -> rebuild that connector
+#   1. inside a `<category>/<slug>/` or `<name>/` connector -> rebuild it
 #   2. a build-context input of some connector  -> rebuild those connectors
 #      (derived from each Dockerfile's COPY sources, minus its own tree, so a
 #      new shared input is picked up without editing this script)
@@ -21,7 +21,8 @@
 # when they are the thing that moved.
 #
 # Output (stdout, `$GITHUB_OUTPUT` syntax):
-#   matrix      {"include":[{dir,slug,version,tag},...]}  connectors to build
+#   matrix      {"include":[{dir,slug,version,tag,image},...]}  connectors to
+#               build; image is the GHCR repository name (connector-obscura)
 #   test_dirs   newline-separated Go module directories to run `go test` in
 #   has_build   true when matrix is non-empty
 #   has_test    true when test_dirs is non-empty
@@ -127,12 +128,13 @@ cd "$TOPLEVEL"
 
 # --- inventory -----------------------------------------------------------
 
-# A connector is a depth-2 directory that carries both a manifest and a
-# Dockerfile: the pair is what the build matrix is derived from, and the
+# A connector is a `<category>/<slug>/` or top-level `<name>/` directory that
+# carries both a manifest and a Dockerfile (obscura/ serves several categories,
+# so it has none): the pair is what the build matrix is derived from, and the
 # manifest is what the registry tag comes from.
 connector_dirs() {
   local d
-  for d in */*/; do
+  for d in */ */*/; do
     if [ -f "${d}manifest.yaml" ] && [ -f "${d}Dockerfile" ]; then
       printf '%s\n' "${d%/}"
     fi
@@ -224,6 +226,22 @@ module_for_path() {
 
 manifest_field() { # dir field
   sed -n "s/^$2:[[:space:]]*//p" "$1/manifest.yaml" | sed -n '1s/[[:space:]]*$//p'
+}
+
+# image_name prints the repository name of the manifest's `image:`
+# (ghcr.io/oasm-platform/connector-obscura:0.2.9 -> connector-obscura), which
+# is what the image is published as. It can differ from the slug: the
+# image keeps its name when a connector is renamed (formerSlugs): obscura was
+# once `screenshot` and still ships connector-obscura.
+# Falls back to connector-<slug> when the manifest has no image.
+image_name() { # dir slug
+  local ref name
+  ref="$(manifest_field "$1" image)"
+  ref="${ref%\"}" ref="${ref#\"}" ref="${ref%\'}" ref="${ref#\'}"
+  ref="${ref%%@*}"
+  name="${ref##*/}"
+  name="${name%%:*}"
+  printf '%s' "${name:-connector-$2}"
 }
 
 json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
@@ -334,7 +352,7 @@ if [ "$build_all" = 0 ]; then
     # has to run the root module's staleness check even though it builds
     # nothing on its own.
     case "$f" in
-      */*/manifest.yaml)
+      */manifest.yaml)
         test["."]=1
         log "$f -> also gate on the manifest sync test"
         ;;
@@ -375,9 +393,9 @@ for d in "${build_dirs[@]}"; do
     log "warning: skipping $d — manifest.yaml has no slug/version"
     continue
   fi
-  entry="$(printf '{"dir":"%s","slug":"%s","version":"%s","tag":"%s"}' \
+  entry="$(printf '{"dir":"%s","slug":"%s","version":"%s","tag":"%s","image":"%s"}' \
     "$(json_escape "$d")" "$(json_escape "$slug")" "$(json_escape "$version")" \
-    "$(json_escape "${TAG_OVERRIDE:-$version}")")"
+    "$(json_escape "${TAG_OVERRIDE:-$version}")" "$(json_escape "$(image_name "$d" "$slug")")")"
   if [ -z "$entries" ]; then entries="$entry"; else entries="$entries, $entry"; fi
 done
 
@@ -419,8 +437,9 @@ write_summary() {
         slug="$(manifest_field "$d" slug)"
         version="$(manifest_field "$d" version)"
         if [ -z "$slug" ] || [ -z "$version" ]; then continue; fi
-        printf '| `%s` | `%s` | `connector-%s:%s` |\n' \
-          "$slug" "$d" "$slug" "${TAG_OVERRIDE:-$version}"
+        # shellcheck disable=SC2016 # the backticks are Markdown code spans
+        printf '| `%s` | `%s` | `%s:%s` |\n' \
+          "$slug" "$d" "$(image_name "$d" "$slug")" "${TAG_OVERRIDE:-$version}"
       done
       printf '\n'
     fi

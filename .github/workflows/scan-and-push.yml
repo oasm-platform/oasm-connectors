@@ -14,8 +14,9 @@ name: Build, Scan & Publish Connector Image
 #     uses: ./.github/workflows/scan-and-push.yml
 #     with:
 #       dir:  ${{ matrix.dir }}
-#       slug: ${{ matrix.slug }}
-#       tag:  ${{ matrix.tag }}
+#       slug:  ${{ matrix.slug }}
+#       image: ${{ matrix.image }}
+#       tag:   ${{ matrix.tag }}
 #
 # `push: false` runs the identical build + report without publishing, which is
 # what pull-request CI uses.
@@ -33,7 +34,14 @@ on:
         required: true
         type: string
       slug:
-        description: 'Connector slug; becomes the image name connector-<slug>'
+        description: 'Connector slug; names caches, reports and the SARIF category'
+        required: true
+        type: string
+      image:
+        description: >-
+          GHCR repository name from the manifest image, e.g. connector-obscura.
+          Usually connector-<slug>, but not always: an image keeps its name when its
+          connector is renamed (obscura was once `screenshot`).
         required: true
         type: string
       tag:
@@ -87,8 +95,8 @@ jobs:
       packages: write # push to GHCR
       security-events: write # SARIF upload
     env:
-      IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/connector-${{ inputs.slug }}
-      IMAGE_REF: ghcr.io/${{ github.repository_owner }}/connector-${{ inputs.slug }}:${{ inputs.tag }}
+      IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}
+      IMAGE_REF: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}:${{ inputs.tag }}
       # Load-bearing, not cosmetic. By default Trivy looks in the local engine
       # first but silently falls back to the registry, so a scan could pass on an
       # already-published image of the same tag instead of the one just built —
@@ -243,7 +251,7 @@ jobs:
         # never be mistaken for a finding.
         if: ${{ inputs.upload_sarif && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
           category: connector-image-${{ inputs.slug }}
