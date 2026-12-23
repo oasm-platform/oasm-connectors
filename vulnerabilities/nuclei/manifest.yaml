@@ -9,7 +9,7 @@ homepage: 'https://projectdiscovery.io'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
 shortDescription: 'Fast template-based vulnerability scanner'
-description: 'Runs ProjectDiscovery Nuclei template-based scans against a target URL to detect known vulnerabilities, misconfigurations, and exposed secrets.'
+description: 'Nuclei is a fast, open-source vulnerability scanner from ProjectDiscovery, powered by thousands of templates written by the security community. Each template describes how to detect a specific issue, which keeps results precise and new threats quickly covered. Use it to find known CVEs, misconfigurations, exposed panels and leaked secrets across your web assets.'
 capabilities:
   - name: vulnerabilities
     targetTypes: [domain, ip, cidr]

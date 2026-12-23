@@ -1,4 +1,4 @@
-name: ffuf - Web Fuzzer
+name: Ffuf - Web Fuzzer
 slug: ffuf
 version: 2.3.0
 image: ghcr.io/oasm-platform/connector-ffuf:2.3.0
@@ -7,8 +7,8 @@ pricingTier: [free]
 homepage: 'https://github.com/ffuf/ffuf'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'Directory and file discovery via web fuzzing'
-description: 'Fuzzes a target path base with ffuf wordlists to discover directories, files and endpoints, streaming every match as a finding for URL discovery.'
+shortDescription: 'Fast web fuzzer for finding directories and files'
+description: 'Ffuf (Fuzz Faster U Fool) is a fast web fuzzer written in Go and a favorite among penetration testers and bug bounty hunters. It tries large wordlists against a website at high speed to reveal hidden directories, files and endpoints. Use it to explore the parts of an application that a crawler cannot reach.'
 capabilities:
   - name: url_discovery
     targetTypes: [domain, ip, cidr]

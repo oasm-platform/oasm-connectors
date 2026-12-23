@@ -90,7 +90,8 @@ A multi-module Go monorepo. The root module holds only the manifest tooling; eac
 │   ├── lifecycle/            init → ready → running → shutdown state machine
 │   ├── logging/              leveled logger
 │   └── proto/                connector.proto and the generated stubs in proto/gen
-├── <category>/<connector>/   one module per connector
+├── <category>/<connector>/   one module per connector (obscura/ sits at the top level:
+│                             one browser image for several categories)
 │   ├── manifest.yaml         the connector contract (required)
 │   ├── logo.png              optional icon, inlined into manifest.json
 │   ├── Dockerfile            build context is the repo root
@@ -116,15 +117,17 @@ Written by hand, validated at aggregation time. Unknown fields are rejected, so 
 | Field | Required | Notes |
 | --- | --- | --- |
 | `name` | yes | Human display name. Free-form, may contain spaces and uppercase. |
-| `slug` | yes | System-wide unique ID, `^[a-z0-9-]+$`. Drives the image tag and container naming. |
+| `slug` | yes | System-wide unique ID, `^[a-z0-9-]+$`. Drives container naming. |
+| `formerSlugs` | no | Slugs the connector used to have, same format as `slug`, none equal to its own slug or another connector's. Core keeps the tool rows of those names (their jobs, findings and saved workflows reference them) and resolves them to this connector instead of deleting them. Rename a connector by changing `slug` and listing the old one here; never just change `slug`, which deletes the old tool and its data. |
 | `version` | yes | Version of the wrapped tool. Used as the default image tag. |
-| `image` | yes | Fully qualified image reference for the build. |
+| `image` | yes | Fully qualified image reference for the build. CI publishes under its repository name, normally `connector-<slug>`. |
 | `author` | yes | Maintainer. |
 | `pricingTier` | yes | Non-empty list of `free` / `paid` (case-normalized). |
 | `shortDescription` | yes | One line, shown in list views. |
 | `description` | yes | Full paragraph for the detail view. |
-| `capabilities` | yes | Ordered list of modes; the first is the default when a workflow step names no category. Each entry is a mapping: `name` (one of `subdomains`, `http_probe`, `ports_scanner`, `vulnerabilities`, `screenshot`, `url_discovery`, or — for repository scanners — `secrets`, `sca`, `sast`; no duplicates), `targetTypes` (required: one or more of `domain`, `ip`, `cidr`, `git_org`, no duplicates — the platform never dispatches an asset of another target type to this mode, whichever workflow runs it), `inputs` (required: the kinds of data this mode takes, best first — see [Inputs and outputs](#inputs-and-outputs)), `produces` (required: the kinds its findings add, `[]` when they feed no other step), `inputsSchema` (optional JSON Schema for this mode's per-run inputs, validated upstream by Core/Worker). Use YAML anchors to share a schema between modes. The first capability also drives directory grouping by category. |
+| `capabilities` | yes | Ordered list of modes; the first is the default when a workflow step names no category. Each entry is a mapping: `name` (one of `subdomains`, `http_probe`, `ports_scanner`, `vulnerabilities`, `screenshot`, `url_discovery`, `browser`, or — for repository scanners — `secrets`, `sca`, `sast`; no duplicates), `targetTypes` (required: one or more of `domain`, `ip`, `cidr`, `git_org`, no duplicates — the platform never dispatches an asset of another target type to this mode, whichever workflow runs it), `inputs` (required: the kinds of data this mode takes, best first — see [Inputs and outputs](#inputs-and-outputs)), `produces` (required: the kinds its findings add, `[]` when they feed no other step), `inputsSchema` (optional JSON Schema for this mode's per-run inputs, validated upstream by Core/Worker). Use YAML anchors to share a schema between modes. The first capability also drives directory grouping by category. |
 | `agentTool` | no | Set `true` to expose the connector as a callable tool to the OASM AI agent. |
+| `agentBrowser` | no | Makes the connector the AI agent's browser: `protocol` (`mcp`), `readOnly` (tool names that run without approval; each must exist in the tools file, no duplicates) and `toolsFile` (a JSON `[{name, description, inputSchema}]` inside the connector directory, unknown keys rejected). `combine-manifest` inlines the file as `tools` in `manifest.json`; `toolsFile` itself is not emitted. |
 | `homepage` | no | Non-empty string when set. |
 | `repositoryUrl` | no | Non-empty string when set. |
 | `supportUrl` | no | Non-empty string when set. |
@@ -222,7 +225,7 @@ Every line carries `trace_id` plus `execution_id`, `job_id`, `tool` and `image` 
 6. **Wire `main.go`** — construct the adapter, wrap it, run it, and treat a cancelled context as a clean exit rather than a failure.
 7. **Add tests.** Adapter tests must run without Docker or network: a fake tool binary or an injected client covers parsing, severity mapping, error mapping, and cancellation. Unit-test the adapter, not the SDK.
 8. **Regenerate and verify** — `task manifest && task test`.
-9. **Publish** — via the workflow's manual dispatch (see CI below), which derives the matrix from every `<category>/<slug>/manifest.yaml`.
+9. **Publish** — via the workflow's manual dispatch (see CI below), which derives the matrix from every `<category>/<slug>/manifest.yaml` (and top-level `<name>/manifest.yaml`).
 
 Design notes for the adapter:
 
@@ -331,7 +334,7 @@ A changed path is classified like this:
 
 | Path | Effect |
 | --- | --- |
-| `<category>/<slug>/**` | rebuild and test that connector |
+| `<category>/<slug>/**` or `<name>/**` (a top-level connector such as `obscura/`) | rebuild and test that connector |
 | a build-context input of some connector (`sdk/**` today) | rebuild and test those connectors |
 | `.dockerignore` | rebuild everything — it filters every build context |
 | root module files (`go.mod`, `go.work`, `scripts/**`, `manifest.json`, `Taskfile.yml`) | no image; the root module's tests are the gate |
@@ -339,7 +342,7 @@ A changed path is classified like this:
 
 The build-context inputs are read from each `Dockerfile`'s `COPY` sources rather than hardcoded, so adding a shared input to the images is picked up without touching the script. If the baseline is unusable — first push, force-push, an unreachable or unresolvable base — the script selects the whole catalogue rather than guessing.
 
-- **On push to main** (`build-changed-connectors.yml`) — the changed connectors are built, scanned, gated, and published as `connector-<slug>:<version>` plus `:latest`.
+- **On push to main** (`build-changed-connectors.yml`) — the changed connectors are built, scanned, gated, and published under the repository name of the manifest `image` (normally `connector-<slug>`) as `:<version>` plus `:latest`.
 - **On pull request** (`build-connectors.yml`) — the same matrix, with `push: false` and the vulnerability gate reporting only. Nothing is published.
 - **On manual dispatch** (`build-connectors.yml`) — the whole catalogue, regardless of the diff. A `dry_run` input builds and tests without publishing, and an `image_tag` input overrides the tag.
 - Registry credentials come from the CI token; local builds never require them.

@@ -3,6 +3,7 @@ go 1.26.0
 use (
 	.
 	./http_probe/httpx
+	./obscura
 	./ports_scanner/naabu
 	./ports_scanner/nmap
 	./ports_scanner/rustscan
