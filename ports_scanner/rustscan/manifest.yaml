@@ -8,8 +8,8 @@ egress: direct
 homepage: 'https://github.com/bee-san/RustScan'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'Fast async TCP/UDP port scanner'
-description: 'Scans a single host with RustScan in greppable mode and streams every open port as a finding for port scanning: one finding per protocol/port. Async TCP connect scan; needs no raw sockets, no privileges and no nmap, so findings carry no service or version — run the Nmap connector alongside it for service detection.'
+shortDescription: 'High-speed TCP/UDP port scanner built in Rust'
+description: 'RustScan is a modern port scanner written in Rust and built for speed. It checks thousands of ports at once and can cover all 65,535 ports of a host in a short time, over TCP or UDP. Use it to find every open port quickly, then follow up with Nmap to identify the services behind them.'
 capabilities:
   - name: ports_scanner
     targetTypes: [domain, ip, cidr]

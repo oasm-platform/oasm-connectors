@@ -8,7 +8,7 @@ homepage: 'https://github.com/projectdiscovery/subfinder'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
 shortDescription: 'Passive subdomain discovery with DNS resolution'
-description: 'Enumerates subdomains of a domain with Subfinder (ProjectDiscovery) from passive sources, then resolves every name, the domain itself included, with dnsx. Streams one finding per resolved name carrying its A, AAAA, CNAME, MX, NS, SOA and TXT records.'
+description: 'Subfinder is a fast subdomain discovery tool from ProjectDiscovery. It gathers the subdomains of a domain from many public sources, such as certificate logs and search services, without brute-forcing names. Each name is then resolved to its DNS records, including A, AAAA, CNAME, MX, NS and TXT. Use it to map the attack surface of a domain and uncover forgotten assets.'
 capabilities:
   - name: subdomains
     targetTypes: [domain]

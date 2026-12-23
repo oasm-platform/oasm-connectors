@@ -1,0 +1,69 @@
+name: Obscura browser
+slug: obscura
+formerSlugs: [screenshot]
+version: 0.2.9
+image: ghcr.io/oasm-platform/connector-obscura:0.2.9
+author: 'oasm'
+homepage: 'https://obscura.sh'
+pricingTier: [free]
+repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
+supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
+shortDescription: 'Lightweight headless browser for screenshots and AI agents'
+description: 'Obscura is an open-source headless browser written in Rust, built for AI agents and web automation. It loads pages like a real browser, runs their JavaScript and captures what a visitor would see, while starting faster and using less memory than Chrome. Use it to take screenshots of your web services for a quick visual overview, or give an AI agent its own browser to open pages, read content, click through menus and fill in forms.'
+capabilities:
+  - name: screenshot
+    targetTypes: [domain, ip, cidr]
+    inputs: [web]
+    produces: []
+    inputsSchema:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: string
+          title: URL
+          description: 'Web service to capture, as an absolute http or https URL. Lists are rejected.'
+          examples: ['https://example.com', 'http://203.0.113.10:8080']
+          ui:placeholder: 'https://example.com'
+      additionalProperties: false
+  # Catalogue label for the agent browser. The platform has no job path for this
+  # category yet, so the adapter refuses a job that asks for it. Kept after
+  # `screenshot` so that stays the default and old workflows run as before.
+  - name: browser
+    targetTypes: [domain, ip, cidr]
+    inputs: [web]
+    produces: []
+egress: proxy
+agentTool: false
+# The agent browser: one container per agent session runs `obscura mcp --http`
+# on port 3000 (fixed in session.go and the worker, not read from here). Its tools come from agent-browser-tools.json, generated from the pinned image
+# by scripts/gen-obscura-mcp-tools.sh (browser_screenshot and browser_pdf are
+# left out). readOnly tools need no approval; Obscura sets no MCP annotations,
+# so this list is ours. Everything else, including browser_evaluate,
+# browser_wait_for_function, browser_set_cookie and browser_set_storage_state,
+# is an action.
+agentBrowser:
+  protocol: mcp
+  readOnly:
+    - browser_snapshot
+    - browser_markdown
+    - browser_links
+    - browser_interactive_elements
+    - browser_detect_forms
+    - browser_get_attribute
+    - browser_count
+    - browser_search
+    - browser_extract
+    - browser_tab_list
+    - browser_network_requests
+    - browser_console_messages
+    - browser_get_cookies
+    - browser_storage_state
+    - browser_wait_for
+    - browser_wait_for_text
+  toolsFile: agent-browser-tools.json
+preinstalled: true
+resourceDefaults:
+  cpu: 500m
+  memory: 1Gi
+  timeoutSeconds: 600

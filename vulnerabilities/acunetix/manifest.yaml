@@ -7,8 +7,8 @@ pricingTier: [free]
 homepage: 'https://www.acunetix.com'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'Acunetix web vulnerability scanner'
-description: 'Connects to an Acunetix instance, runs a scan against a target, and streams the discovered vulnerabilities back to the Worker.'
+shortDescription: 'Commercial web application vulnerability scanner'
+description: 'Acunetix is a commercial web vulnerability scanner from Invicti that tests websites, web applications and APIs. It crawls the target and checks it for issues such as SQL injection, cross-site scripting, misconfigurations and vulnerable components. Connect your own Acunetix instance to start scans and review the results alongside your other tools.'
 capabilities:
   - name: vulnerabilities
     targetTypes: [domain, ip, cidr]

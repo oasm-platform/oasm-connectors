@@ -7,8 +7,8 @@ pricingTier: [free]
 homepage: 'https://github.com/lc/gau'
 repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
 supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
-shortDescription: 'Historical URL discovery via public archives'
-description: 'Discovers historical/archived URLs for a domain using Gau (GetAllUrls) across Wayback Machine, Common Crawl, AlienVault OTX and urlscan.io.'
+shortDescription: 'Historical URL discovery from public archives'
+description: 'Gau (GetAllUrls) collects the known URLs of a domain from public archives: the Wayback Machine, Common Crawl, AlienVault OTX and urlscan.io. Because it reads from archives, it finds URLs without crawling the website itself. Use it to rediscover old pages, forgotten endpoints and parameters that may still be reachable today.'
 capabilities:
   - name: url_discovery
     targetTypes: [domain]

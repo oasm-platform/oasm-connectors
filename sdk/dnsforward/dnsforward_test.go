@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -324,5 +325,210 @@ func TestShortQueryIsDropped(t *testing.T) {
 	_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
 	if n, err := c.Read(make([]byte, 64)); err == nil {
 		t.Fatalf("short query got a %d byte reply", n)
+	}
+}
+
+// queryName builds an A query for name, so concurrent answers are tellable
+// apart even when clients reuse the same DNS id.
+func queryName(id uint16, name string) []byte {
+	q := []byte{byte(id >> 8), byte(id), 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0}
+	q = append(q, byte(len(name)))
+	q = append(q, name...)
+	return append(q, 0, 0, 1, 0, 1)
+}
+
+// pipelinedDNS serves many queries per conn. It holds replies until batch
+// queries arrived on a conn, then answers them in reverse order, so a client
+// that does not demultiplex by id mixes them up. It records the upstream ids
+// and flags an id reused while in flight on one conn.
+type pipelinedDNS struct {
+	addr  string
+	batch int
+	mu    sync.Mutex
+	ids   []uint16
+	dup   bool
+}
+
+func newPipelinedDNS(t *testing.T, batch int) *pipelinedDNS {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	d := &pipelinedDNS{addr: ln.Addr().String(), batch: batch}
+	serveConns(t, ln, func(c net.Conn) {
+		var held [][]byte
+		inflight := map[uint16]bool{}
+		for {
+			q, err := readFrame(c)
+			if err != nil {
+				return
+			}
+			id := binary.BigEndian.Uint16(q)
+			d.mu.Lock()
+			d.ids = append(d.ids, id)
+			d.dup = d.dup || inflight[id]
+			d.mu.Unlock()
+			inflight[id] = true
+			held = append(held, q)
+			if len(held) < d.batch {
+				continue
+			}
+			for i := len(held) - 1; i >= 0; i-- {
+				if writeFrame(c, answer(held[i], 4)) != nil {
+					return
+				}
+			}
+			held = nil
+			clear(inflight)
+		}
+	})
+	return d
+}
+
+func (s *fakeSocks) dials() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.targets)
+}
+
+// Concurrent queries share the pooled SOCKS tunnels instead of dialing one
+// each; answers are routed back by id even when every client used the same
+// id and the resolver replied out of order.
+func TestConcurrentQueriesArePipelined(t *testing.T) {
+	const n = 3 * poolSize
+	dns := newPipelinedDNS(t, n/poolSize)
+	s := fakeSOCKS5(t, dns.addr)
+	addr := start(t, Config{Resolvers: []string{"10.9.9.9:53"}, ProxyURL: "socks5h://oasm:tok@" + s.addr})
+
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			name := "host" + strconv.Itoa(i)
+			q := queryName(0x0101, name)
+			resp := udpExchange(t, addr, q)
+			if binary.BigEndian.Uint16(resp) != 0x0101 || binary.BigEndian.Uint16(resp[6:8]) != 1 {
+				t.Errorf("%s: bad answer % x", name, resp)
+				return
+			}
+			if got := string(resp[13 : 13+len(name)]); got != name {
+				t.Errorf("answer for %s carries question %q", name, got)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if d := s.dials(); d > poolSize {
+		t.Fatalf("%d queries dialed %d tunnels, want <= %d", n, d, poolSize)
+	}
+	dns.mu.Lock()
+	defer dns.mu.Unlock()
+	if dns.dup {
+		t.Fatalf("an upstream id was reused while in flight on one conn: %v", dns.ids)
+	}
+}
+
+// Sequential queries reuse one tunnel.
+func TestSequentialQueriesReuseConn(t *testing.T) {
+	dns := newPipelinedDNS(t, 1)
+	s := fakeSOCKS5(t, dns.addr)
+	addr := start(t, Config{Resolvers: []string{"10.9.9.9:53"}, ProxyURL: "socks5h://oasm:tok@" + s.addr})
+	for i := range 5 {
+		if resp := udpExchange(t, addr, query(uint16(i), 0)); binary.BigEndian.Uint16(resp[6:8]) != 1 {
+			t.Fatalf("query %d: no answer % x", i, resp)
+		}
+	}
+	// Round robin may touch every slot, but never more.
+	if d := s.dials(); d > poolSize {
+		t.Fatalf("5 sequential queries dialed %d tunnels, want <= %d", d, poolSize)
+	}
+}
+
+// The resolver closes the conn after each answer (fakeDNS): the next query
+// must redial instead of failing on the dead conn.
+func TestReconnectAfterServerCloses(t *testing.T) {
+	s := fakeSOCKS5(t, fakeDNS(t, 4))
+	addr := start(t, Config{Resolvers: []string{"10.9.9.9:53"}, ProxyURL: "socks5h://oasm:tok@" + s.addr})
+	for i := range 2 * poolSize {
+		if resp := udpExchange(t, addr, query(uint16(i), 0)); binary.BigEndian.Uint16(resp[6:8]) != 1 {
+			t.Fatalf("query %d: no answer % x", i, resp)
+		}
+	}
+}
+
+// A pooled conn the resolver drops mid-query (its idle close racing our
+// send) is retried once on a fresh conn, not reported as SERVFAIL.
+func TestRetryOnFreshConnAfterReusedConnFails(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	var mu sync.Mutex
+	conns := 0
+	serveConns(t, ln, func(c net.Conn) {
+		mu.Lock()
+		conns++
+		first := conns == 1
+		mu.Unlock()
+		for answered := 0; ; answered++ {
+			q, err := readFrame(c)
+			if err != nil || (first && answered == 1) {
+				return // first conn: answer once, then drop the next query
+			}
+			_ = writeFrame(c, answer(q, 4))
+		}
+	})
+	addr := start(t, Config{Resolvers: []string{ln.Addr().String()}})
+
+	// Round robin comes back to the first conn on query poolSize.
+	for i := range poolSize + 1 {
+		resp := udpExchange(t, addr, query(uint16(i), 0))
+		if resp[3]&0x0F != 0 || binary.BigEndian.Uint16(resp[6:8]) != 1 {
+			t.Fatalf("query %d: want an answer, got % x", i, resp)
+		}
+	}
+}
+
+// UDP queries beyond maxInflight are dropped before a goroutine is spawned,
+// so a flood cannot grow memory without bound.
+func TestUDPInflightIsBounded(t *testing.T) {
+	old := maxInflight
+	maxInflight = 2
+	t.Cleanup(func() { maxInflight = old })
+
+	dns := newPipelinedDNS(t, 1<<30) // never answers
+	addr := start(t, Config{Resolvers: []string{dns.addr}})
+	c, err := net.Dial("udp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	send := func(n int) {
+		for i := range n {
+			if _, err := c.Write(query(uint16(i), 0)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	send(2)
+	waitUntil(t, "two queries upstream", func() bool {
+		dns.mu.Lock()
+		defer dns.mu.Unlock()
+		return len(dns.ids) == 2
+	})
+	base := runtime.NumGoroutine()
+	send(100)
+	time.Sleep(200 * time.Millisecond)
+	if g := runtime.NumGoroutine() - base; g > 10 {
+		t.Errorf("100 queries over the limit grew %d goroutines", g)
+	}
+	dns.mu.Lock()
+	defer dns.mu.Unlock()
+	if len(dns.ids) != 2 {
+		t.Fatalf("upstream saw %d queries, want maxInflight=2", len(dns.ids))
 	}
 }
