@@ -1,4 +1,4 @@
-name: WPScan - WordPress Security Scanner
+name: WPScan
 slug: wpscan
 version: 4.2.1
 image: ghcr.io/oasm-platform/connector-wpscan:4.2.1

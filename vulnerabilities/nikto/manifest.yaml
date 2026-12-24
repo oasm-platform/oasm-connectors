@@ -1,4 +1,4 @@
-name: Nikto - Web Server Scanner
+name: Nikto
 slug: nikto
 version: 2.6.1
 image: ghcr.io/oasm-platform/connector-nikto:2.6.1

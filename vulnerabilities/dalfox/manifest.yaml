@@ -1,4 +1,4 @@
-name: Dalfox - XSS Scanner
+name: Dalfox
 slug: dalfox
 version: 3.3.0
 image: ghcr.io/oasm-platform/connector-dalfox:3.3.0

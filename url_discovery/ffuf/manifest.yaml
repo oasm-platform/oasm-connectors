@@ -1,4 +1,4 @@
-name: Ffuf - Web Fuzzer
+name: Ffuf
 slug: ffuf
 version: 2.3.0
 image: ghcr.io/oasm-platform/connector-ffuf:2.3.0

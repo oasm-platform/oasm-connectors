@@ -1,4 +1,4 @@
-name: Httpx - HTTP Probe
+name: Httpx
 slug: httpx
 version: 1.13.1
 image: ghcr.io/oasm-platform/connector-httpx:1.13.1
