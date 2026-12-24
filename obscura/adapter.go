@@ -40,13 +40,17 @@ const (
 
 // Vars so tests can shorten them.
 var (
-	// execTimeout bounds one run. The manifest's timeoutSeconds (600) is far
-	// larger only because the worker requires it to exceed its 5 min connect
-	// timeout; this is what bounds a render.
-	execTimeout = 45 * time.Second
+	// execTimeout bounds one run: navigation, settle and capture. The
+	// manifest's timeoutSeconds (600) is far larger only because the worker
+	// requires it to exceed its 5 min connect timeout; this is what bounds a
+	// render.
+	execTimeout = 55 * time.Second
 	// navTimeout is the client-side cap on Page.navigate: obscura's own 30s
 	// limit plus grace, for a browser that stops answering altogether.
 	navTimeout = 33 * time.Second
+	// settleTimeout caps the wait after load for a page that never goes
+	// quiet (polling, animations); such a page is captured as it is then.
+	settleTimeout = 10 * time.Second
 	// startTimeout bounds `obscura serve` writing its ready file (~50ms).
 	startTimeout = 10 * time.Second
 )
@@ -234,19 +238,29 @@ func capture(ctx context.Context, c *cdpConn, target string) (shot string, pageE
 	}, nil); err != nil {
 		return "", nil, err
 	}
+	if err := c.call(ctx, s, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": trackRequestsJS}, nil); err != nil {
+		return "", nil, err
+	}
 
 	// Obscura answers Page.navigate once the load event has fired, or with
-	// an error (navigation failure or its 30s deadline).
+	// an error (navigation failure or its 30s deadline). Without waitUntil
+	// raw CDP returns at DOMContentLoaded.
 	navCtx, cancel := context.WithTimeout(ctx, navTimeout)
 	defer cancel()
 	var nav struct {
 		ErrorText string `json:"errorText"`
 	}
-	if err := c.call(navCtx, s, "Page.navigate", map[string]any{"url": target}, &nav); err != nil {
+	if err := c.call(navCtx, s, "Page.navigate", map[string]any{"url": target, "waitUntil": "load"}, &nav); err != nil {
 		return "", pageFailure(navCtx, err), nil
 	}
 	if nav.ErrorText != "" {
 		return "", errors.New(nav.ErrorText), nil
+	}
+	if err := settle(ctx, c, s); err != nil {
+		if pe := pageFailure(ctx, err); errors.Is(pe, errBrowserGone) {
+			return "", pe, nil
+		}
+		// Otherwise best effort: capture the page as it is.
 	}
 	var img struct {
 		Data string `json:"data"`
@@ -255,6 +269,66 @@ func capture(ctx context.Context, c *cdpConn, target string) (shot string, pageE
 		return "", pageFailure(ctx, err), nil
 	}
 	return img.Data, nil, nil
+}
+
+// trackRequestsJS runs before the page's own scripts and counts its fetch and
+// XHR requests in flight, so settle can tell a client-rendered page still
+// waiting for its data from a finished one.
+const trackRequestsJS = `(() => {
+  let pending = 0;
+  const done = () => { pending--; };
+  Object.defineProperty(globalThis, '__oasmPendingRequests', { get: () => pending });
+  if (typeof globalThis.fetch === 'function') {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = function (...args) {
+      pending++;
+      let p;
+      try { p = fetch.apply(this, args); } catch (e) { pending--; throw e; }
+      Promise.resolve(p).then(done, done);
+      return p;
+    };
+  }
+  if (typeof XMLHttpRequest === 'function') {
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (...args) {
+      pending++;
+      this.addEventListener('loadend', done, { once: true });
+      try { return send.apply(this, args); } catch (e) { pending--; throw e; }
+    };
+  }
+})()`
+
+// settleJS resolves once no fetch/XHR is in flight and the DOM has not
+// changed for %[1]d ms, or after %[2]d ms at most, then waits up to 1 s for
+// web fonts. Obscura's own networkidle0 is not used: a page that never goes
+// idle would fail navigation at its deadline and get no screenshot at all.
+const settleJS = `new Promise(resolve => {
+  const quiet = %[1]d, cap = %[2]d, start = Date.now();
+  let last = start;
+  const obs = new MutationObserver(() => { last = Date.now(); });
+  obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const tick = () => {
+    const now = Date.now();
+    if ((globalThis.__oasmPendingRequests || 0) > 0) last = now;
+    if (now - last >= quiet || now - start >= cap) { obs.disconnect(); resolve(); return; }
+    setTimeout(tick, 50);
+  };
+  tick();
+}).then(() => Promise.race([document.fonts && document.fonts.ready, new Promise(r => setTimeout(r, 1000))])).then(() => true)`
+
+// settleQuiet is how long the page must stay quiet: obscura's (and
+// Puppeteer's) network-idle window.
+const settleQuiet = 500 * time.Millisecond
+
+// settle waits for a loaded page to finish rendering what it fetches after
+// load. The script bounds itself; obscura's evaluate timeout backs it up. Its
+// context is the run's: a cancelled websocket read would close the connection.
+func settle(ctx context.Context, c *cdpConn, session string) error {
+	js := fmt.Sprintf(settleJS, settleQuiet.Milliseconds(), settleTimeout.Milliseconds())
+	return c.call(ctx, session, "Runtime.evaluate", map[string]any{
+		"expression": js, "awaitPromise": true, "returnByValue": true,
+		"timeout": (settleTimeout + 3*time.Second).Milliseconds(),
+	}, nil)
 }
 
 // pageFailure maps a failed page call. A lost connection while the call's

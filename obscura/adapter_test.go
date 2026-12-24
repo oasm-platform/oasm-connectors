@@ -269,6 +269,19 @@ func TestAdapter_JPEGPayload(t *testing.T) {
 	}
 }
 
+// Settling is best effort: a page whose settle script fails or times out is
+// still captured as it is.
+func TestAdapter_SettleFailureStillCaptures(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	fs, err := execute(t, "http://a.com", "settle-error")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := payloadOf(t, fs); m["screenshot"] == "" {
+		t.Error("want a screenshot after a failed settle")
+	}
+}
+
 func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
 	for _, mode := range []string{"navtimeout", "noshot", "badshot", "notjpeg", "dns", "socks-warn-navtimeout"} {
@@ -306,7 +319,7 @@ func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 // error that tells the operator what to change, and nothing emitted.
 func TestAdapter_BrowserGoneIsAPlainError(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
-	for _, mode := range []string{"crash", "crash-capture", "drop-capture"} {
+	for _, mode := range []string{"crash", "crash-settle", "crash-capture", "drop-capture"} {
 		t.Run(mode, func(t *testing.T) {
 			fs, err := execute(t, "http://a.com", mode)
 			if err == nil {
