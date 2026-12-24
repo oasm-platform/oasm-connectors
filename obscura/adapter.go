@@ -290,10 +290,21 @@ const trackRequestsJS = `(() => {
   }
   if (typeof XMLHttpRequest === 'function') {
     const send = XMLHttpRequest.prototype.send;
+    // Counted from loadstart, which send fires only when the request really
+    // starts (it returns silently after abort() or without open()); the
+    // listeners are per call so a reused object is counted per request.
     XMLHttpRequest.prototype.send = function (...args) {
-      pending++;
-      this.addEventListener('loadend', done, { once: true });
-      try { return send.apply(this, args); } catch (e) { pending--; throw e; }
+      let started = false;
+      const start = () => { started = true; pending++; };
+      const end = () => { if (started) { started = false; pending--; } };
+      this.addEventListener('loadstart', start, { once: true });
+      this.addEventListener('loadend', end, { once: true });
+      try { return send.apply(this, args); } finally {
+        if (!started) {
+          this.removeEventListener('loadstart', start);
+          this.removeEventListener('loadend', end);
+        }
+      }
     };
   }
 })()`

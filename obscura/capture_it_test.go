@@ -28,6 +28,11 @@ var clientRenderedPages = map[string]string{
   x.onload = () => { document.body.style.background = JSON.parse(x.responseText).color; };
   x.send();
 }, 200);`,
+	// send() after abort() starts no request (Obscura returns silently); it
+	// must not hold settle open until the cap.
+	"xhr-send-after-abort": `const a = new XMLHttpRequest();
+a.open('GET', '/data'); a.abort(); a.send();
+setTimeout(() => fetch('/data').then(r => r.json()).then(d => { document.body.style.background = d.color; }), 200);`,
 	// Never quiet: the DOM changes every 100 ms, so settle runs to its cap;
 	// the data is already painted by then.
 	"never-quiet": `fetch('/data').then(r => r.json()).then(d => { document.body.style.background = d.color; });
@@ -95,7 +100,11 @@ func TestCaptureClientRenderedIT(t *testing.T) {
 			if err != nil || pageErr != nil {
 				t.Fatalf("capture: err=%v pageErr=%v\n%s", err, pageErr, logs(name))
 			}
-			t.Logf("captured in %s", time.Since(start).Round(10*time.Millisecond))
+			took := time.Since(start)
+			t.Logf("captured in %s", took.Round(10*time.Millisecond))
+			if page != "never-quiet" && took >= settleTimeout {
+				t.Errorf("took %s: settle ran to its cap on a page that went quiet", took)
+			}
 			raw, err := base64.StdEncoding.DecodeString(shot)
 			if err != nil {
 				t.Fatal(err)

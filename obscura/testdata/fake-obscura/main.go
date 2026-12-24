@@ -173,12 +173,17 @@ func (s *server) handle(r req) (any, string) {
 		}
 		return s.navigate(p.URL)
 	case "Runtime.evaluate":
-		var p struct{ AwaitPromise bool }
-		_ = json.Unmarshal(r.Params, &p)
-		s.settleTried = true
-		if !p.AwaitPromise {
-			return nil, "fake: want awaitPromise"
+		var p struct {
+			AwaitPromise, ReturnByValue bool
+			Timeout                     int
 		}
+		_ = json.Unmarshal(r.Params, &p)
+		// Without a timeout obscura waits 30 s, past the run's budget. A bad
+		// call leaves the page unsettled, so the capture fails visibly.
+		if !p.AwaitPromise || !p.ReturnByValue || p.Timeout <= 0 || p.Timeout > 15000 {
+			return nil, fmt.Sprintf("fake: want awaitPromise, returnByValue and a timeout up to 15 s, got %+v", p)
+		}
+		s.settleTried = true
 		if s.mode == "settle-error" {
 			return nil, "Runtime.evaluate exceeded 13000ms timeout"
 		}
