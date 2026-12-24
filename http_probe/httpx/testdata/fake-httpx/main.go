@@ -8,7 +8,7 @@ import (
 )
 
 // fake-httpx mimics `httpx -json -silent`: one JSON object per line on stdout.
-// Field names mirror real httpx v1.9.0 -json output.
+// Field names mirror real httpx v1.13.1 -json output.
 func main() {
 	if f := os.Getenv("FAKE_HTTPX_ARGS_FILE"); f != "" {
 		raw, _ := json.Marshal(os.Args[1:])

@@ -94,8 +94,9 @@ func main() {
 }
 
 type server struct {
-	mode, proxyURL string
-	w, h           int
+	mode, proxyURL       string
+	w, h                 int
+	preload, settleTried bool
 }
 
 type req struct {
@@ -114,6 +115,9 @@ func (s *server) serve(ctx context.Context, c *websocket.Conn) {
 		var r req
 		if json.Unmarshal(data, &r) != nil {
 			return
+		}
+		if r.Method == "Runtime.evaluate" && s.mode == "crash-settle" {
+			os.Exit(137)
 		}
 		if r.Method == "Page.captureScreenshot" {
 			switch s.mode {
@@ -154,16 +158,45 @@ func (s *server) handle(r req) (any, string) {
 		_ = json.Unmarshal(r.Params, &p)
 		s.w, s.h = p.Width, p.Height
 		return map[string]any{}, ""
-	case "Page.navigate":
-		var p struct{ URL string }
+	case "Page.addScriptToEvaluateOnNewDocument":
+		var p struct{ Source string }
 		_ = json.Unmarshal(r.Params, &p)
+		s.preload = p.Source != ""
+		return map[string]any{"identifier": "1"}, ""
+	case "Page.navigate":
+		var p struct{ URL, WaitUntil string }
+		_ = json.Unmarshal(r.Params, &p)
+		// Without waitUntil obscura returns at DOMContentLoaded; the request
+		// tracker must be in place before the page's scripts run.
+		if p.WaitUntil != "load" || !s.preload {
+			return nil, fmt.Sprintf("fake: want waitUntil load after the preload, got %q (preload %t)", p.WaitUntil, s.preload)
+		}
 		return s.navigate(p.URL)
+	case "Runtime.evaluate":
+		var p struct {
+			AwaitPromise, ReturnByValue bool
+			Timeout                     int
+		}
+		_ = json.Unmarshal(r.Params, &p)
+		// Without a timeout obscura waits 30 s, past the run's budget. A bad
+		// call leaves the page unsettled, so the capture fails visibly.
+		if !p.AwaitPromise || !p.ReturnByValue || p.Timeout <= 0 || p.Timeout > 15000 {
+			return nil, fmt.Sprintf("fake: want awaitPromise, returnByValue and a timeout up to 15 s, got %+v", p)
+		}
+		s.settleTried = true
+		if s.mode == "settle-error" {
+			return nil, "Runtime.evaluate exceeded 13000ms timeout"
+		}
+		return map[string]any{"result": map[string]any{"type": "boolean", "value": true}}, ""
 	case "Page.captureScreenshot":
 		var p struct {
 			Format  string
 			Quality int
 		}
 		_ = json.Unmarshal(r.Params, &p)
+		if !s.settleTried {
+			return nil, "fake: captured before settling"
+		}
 		if p.Format != "jpeg" || p.Quality != 80 {
 			return nil, fmt.Sprintf("fake: want jpeg q80, got %s q%d", p.Format, p.Quality)
 		}

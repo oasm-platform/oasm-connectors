@@ -1,5 +1,5 @@
 # connector image (SDK+tool) — built from ./Dockerfile, not upstream image
-name: Trivy - Dependency & IaC Scanner
+name: Trivy
 slug: trivy
 version: 0.77.0
 image: ghcr.io/oasm-platform/connector-trivy:0.77.0
