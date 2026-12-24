@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-23T16:52:05.5904928Z",
+  "generatedAt": "2026-12-23T16:57:28.8928481Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -1360,8 +1360,8 @@
     {
       "name": "Httpx - HTTP Probe",
       "slug": "httpx",
-      "version": "1.9.0",
-      "image": "ghcr.io/oasm-platform/connector-httpx:1.9.0",
+      "version": "1.13.1",
+      "image": "ghcr.io/oasm-platform/connector-httpx:1.13.1",
       "author": "oasm",
       "pricingTier": [
         "free"

@@ -3,7 +3,7 @@ FROM golang:1.27-alpine AS builder
 WORKDIR /src
 # httpx is pinned and built from source (static, multi-arch). The adapter reads
 # its -json output; re-check testdata/fake-httpx against real output when bumping.
-RUN GOWORK=off CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/projectdiscovery/httpx/cmd/httpx@v1.9.0
+RUN GOWORK=off CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/projectdiscovery/httpx/cmd/httpx@v1.13.1
 COPY sdk/go.mod sdk/go.sum sdk/
 COPY http_probe/httpx/go.mod http_probe/httpx/go.sum http_probe/httpx/
 RUN cd http_probe/httpx && GOWORK=off go mod download
