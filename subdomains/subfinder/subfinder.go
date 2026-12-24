@@ -6,7 +6,7 @@ import (
 )
 
 // dnsxLine is the subset of a `dnsx -json` record this connector reads. SOA is
-// an array of objects in dnsx v1.2.3; every other type is a string array.
+// an array of objects in dnsx v1.3.1; every other type is a string array.
 type dnsxLine struct {
 	Host  string    `json:"host"`
 	A     []string  `json:"a"`

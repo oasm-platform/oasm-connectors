@@ -86,8 +86,9 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		if name == "" || len(records) == 0 || seen[name] {
 			return nil
 		}
-		// A name with only a SOA is a dead name: dnsx reports the parent zone's
-		// SOA for NXDOMAIN. The input domain is always emitted.
+		// A name with only a SOA is a dead name: dnsx before v1.3.0 reported the
+		// parent zone's SOA for NXDOMAIN (now it prints no record at all). Kept as
+		// a guard; the input domain is exempt.
 		if name != strings.ToLower(target) && len(records) == 1 && records["SOA"] != nil {
 			return nil
 		}
