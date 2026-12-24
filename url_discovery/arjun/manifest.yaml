@@ -1,4 +1,4 @@
-name: Arjun - Parameter Discovery
+name: Arjun
 slug: arjun
 version: 2.2.7
 image: ghcr.io/oasm-platform/connector-arjun:2.2.7

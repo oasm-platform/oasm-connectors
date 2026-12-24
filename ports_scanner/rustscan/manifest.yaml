@@ -1,4 +1,4 @@
-name: RustScan - Port Scanner
+name: RustScan
 slug: rustscan
 version: 2.4.1
 image: ghcr.io/oasm-platform/connector-rustscan:2.4.1

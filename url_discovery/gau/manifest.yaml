@@ -1,4 +1,4 @@
-name: Gau - GetAllUrls
+name: Gau
 slug: gau
 version: 2.2.4
 image: ghcr.io/oasm-platform/connector-gau:2.2.4

@@ -1,4 +1,4 @@
-name: Dirsearch - Web Path Scanner
+name: Dirsearch
 slug: dirsearch
 version: 0.5.0
 image: ghcr.io/oasm-platform/connector-dirsearch:0.5.0
