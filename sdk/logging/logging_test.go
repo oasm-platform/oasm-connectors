@@ -144,6 +144,11 @@ func TestSummarize(t *testing.T) {
 	if got := Summarize(map[string]string{"password": "p", "target": "t"}, 10); strings.Contains(got, "p") && !strings.Contains(got, "<redacted>") {
 		t.Fatalf("string map secret leaked: %q", got)
 	}
+	// ExecuteJob carries the whole config profile (including secrets) as
+	// oasm_config; the value must never be rendered.
+	if got := Summarize(map[string]string{"oasm_config": `{"providerConfig":"key"}`}, 200); strings.Contains(got, "providerConfig") || !strings.Contains(got, "oasm_config=<redacted>") {
+		t.Fatalf("oasm_config value leaked: %q", got)
+	}
 }
 
 func TestKeys(t *testing.T) {

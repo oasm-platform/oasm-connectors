@@ -183,7 +183,9 @@ func Summarize[V any](values map[string]V, maxValue int) string {
 // by the platform, so credentials must never reach them.
 func sensitiveKey(key string) bool {
 	k := strings.ToLower(key)
-	for _, tok := range []string{"token", "secret", "password", "passwd", "apikey", "api_key", "authorization", "auth", "credential", "cookie", "session", "private"} {
+	// "config" covers oasm_config, which carries the job's config profile as
+	// JSON (including connector secrets) in ExecuteJob; never render its value.
+	for _, tok := range []string{"token", "secret", "password", "passwd", "apikey", "api_key", "authorization", "auth", "credential", "cookie", "session", "private", "config"} {
 		if strings.Contains(k, tok) {
 			return true
 		}

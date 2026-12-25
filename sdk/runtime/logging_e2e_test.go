@@ -39,7 +39,7 @@ func TestExecuteLogsAreTraceable(t *testing.T) {
 		Tool:        "nmap",
 		Image:       "ghcr.io/oasm-platform/connector-nmap:7.97",
 		Inputs:      map[string]string{"target": "example.com", "token": "leak-me"},
-		Config:      map[string]string{"oasm_config": `{"ports":"443"}`},
+		Config:      map[string]string{"oasm_config": `{"providerConfig":"securitytrails:\n- super-secret-key"}`},
 	})
 	t.Setenv("WORKER_GRPC_ADDR", startFakeServer(t, srv))
 
@@ -81,7 +81,7 @@ func TestExecuteLogsAreTraceable(t *testing.T) {
 		}
 	}
 	// Credentials are persisted by the platform: they must never appear.
-	for _, leak := range []string{"leak-me", "super-secret"} {
+	for _, leak := range []string{"leak-me", "super-secret", "super-secret-key"} {
 		if strings.Contains(logs, leak) {
 			t.Errorf("secret %q leaked into the container log\n--- log ---\n%s", leak, logs)
 		}
