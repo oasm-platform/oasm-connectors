@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-24T12:45:33.1763636Z",
+  "generatedAt": "2026-12-25T04:01:50.800562Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -3260,6 +3260,20 @@
         }
       ],
       "agentTool": true,
+      "configSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "providerConfig": {
+            "description": "Optional YAML mapping source names to API key lists, e.g. securitytrails: [\"key\"]. Leave empty to use Subfinder default anonymous sources.",
+            "maxLength": 65536,
+            "title": "Subfinder provider config",
+            "type": "string",
+            "ui:widget": "password"
+          }
+        },
+        "type": "object"
+      },
+      "configInband": true,
       "resourceDefaults": {
         "cpu": "500m",
         "memory": "512Mi",

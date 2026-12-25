@@ -28,6 +28,17 @@ capabilities:
       additionalProperties: false
 agentTool: true
 preinstalled: true
+configInband: true
+configSchema:
+  type: object
+  additionalProperties: false
+  properties:
+    providerConfig:
+      type: string
+      title: Subfinder provider config
+      description: 'Optional YAML mapping source names to API key lists, e.g. securitytrails: ["key"]. Leave empty to use Subfinder default anonymous sources.'
+      ui:widget: password
+      maxLength: 65536
 resourceDefaults:
   cpu: 500m
   memory: 512Mi

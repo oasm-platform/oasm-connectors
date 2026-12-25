@@ -15,6 +15,31 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	if f := os.Getenv("FAKE_SUBFINDER_PC_DUMP"); f != "" {
+		dump := map[string]any{"found": false}
+		for i := 1; i+1 < len(os.Args); i++ {
+			if os.Args[i] != "-pc" {
+				continue
+			}
+			path := os.Args[i+1]
+			st, statErr := os.Stat(path)
+			data, readErr := os.ReadFile(path)
+			dump = map[string]any{"found": true, "path": path, "content": string(data), "mode": 0}
+			if statErr != nil {
+				dump["error"] = statErr.Error()
+			} else {
+				dump["mode"] = int(st.Mode().Perm())
+			}
+			if readErr != nil {
+				dump["error"] = readErr.Error()
+			}
+		}
+		raw, _ := json.Marshal(dump)
+		if err := os.WriteFile(f, raw, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "write pc dump:", err)
+			os.Exit(1)
+		}
+	}
 	switch os.Getenv("FAKE_MODE") {
 	case "empty":
 		os.Exit(0)

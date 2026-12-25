@@ -66,10 +66,13 @@ func dedupe(in []string) []string {
 	return out
 }
 
-func buildSubfinderArgs(target, proxy string) []string {
+func buildSubfinderArgs(target, proxy, providerConfigPath string) []string {
 	args := []string{"-duc", "-silent", "-d", target}
 	if proxy != "" {
 		args = append(args, "-proxy", proxy)
+	}
+	if providerConfigPath != "" {
+		args = append(args, "-pc", providerConfigPath)
 	}
 	return args
 }

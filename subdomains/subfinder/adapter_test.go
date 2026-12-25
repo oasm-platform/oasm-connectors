@@ -46,13 +46,25 @@ func buildFakes(t *testing.T) {
 }
 
 func run(t *testing.T, mode string) ([]connector.Finding, error) {
+	return runWithProviderConfig(t, mode, nil)
+}
+
+func runWithProviderConfig(t *testing.T, mode string, providerConfig *string) ([]connector.Finding, error) {
 	t.Helper()
 	buildFakes(t)
 	forwarderListen = "127.0.0.1:0"
 	t.Cleanup(func() { forwarderListen = "127.0.0.1:5353" })
 	t.Setenv("FAKE_MODE", mode)
+	ctx := context.Background()
+	if providerConfig != nil {
+		raw, err := json.Marshal(map[string]string{"providerConfig": *providerConfig})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx = connector.WithConfig(ctx, string(raw))
+	}
 	out := make(chan connector.Finding, 64)
-	err := Adapter{}.Execute(context.Background(), map[string]any{"target": "example.com"}, out)
+	err := Adapter{}.Execute(ctx, map[string]any{"target": "example.com"}, out)
 	close(out)
 	var fs []connector.Finding
 	for f := range out {
@@ -192,6 +204,90 @@ func TestExecute_OmitsProxyWhenUnset(t *testing.T) {
 	}
 	if got := readArgs(t, subArgs); slices.Contains(got, "-proxy") {
 		t.Errorf("-proxy must be omitted, got %v", got)
+	}
+}
+
+func TestExecute_UsesProviderConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	subArgs := filepath.Join(dir, "sub.json")
+	pcDump := filepath.Join(dir, "pc.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("FAKE_SUBFINDER_PC_DUMP", pcDump)
+	t.Setenv("HTTPS_PROXY", "")
+	providerConfig := "securitytrails:\n  - super-secret-key\n"
+
+	if _, err := runWithProviderConfig(t, "default", &providerConfig); err != nil {
+		t.Fatal(err)
+	}
+
+	args := readArgs(t, subArgs)
+	var path string
+	for i, arg := range args {
+		if arg == "-pc" && i+1 < len(args) {
+			path = args[i+1]
+		}
+	}
+	if path == "" {
+		t.Fatalf("subfinder argv has no -pc path: %v", args)
+	}
+	if len(args) != 6 || !slices.Equal(args[:4], []string{"-duc", "-silent", "-d", "example.com"}) {
+		t.Errorf("unexpected subfinder argv: %v", args)
+	}
+
+	raw, err := os.ReadFile(pcDump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dump struct {
+		Found   bool   `json:"found"`
+		Path    string `json:"path"`
+		Content string `json:"content"`
+		Mode    int    `json:"mode"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &dump); err != nil {
+		t.Fatal(err)
+	}
+	if !dump.Found || dump.Error != "" || dump.Path != path {
+		t.Fatalf("provider config was not readable at %q: %+v", path, dump)
+	}
+	if dump.Content != strings.TrimSpace(providerConfig) {
+		t.Errorf("provider config content = %q, want %q", dump.Content, strings.TrimSpace(providerConfig))
+	}
+	if dump.Mode != 0o600 {
+		t.Errorf("provider config mode = %o, want 600", dump.Mode)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("provider config temp file still exists after Execute: %v", err)
+	}
+}
+
+func TestExecute_WhitespaceProviderConfigUsesDefaultPath(t *testing.T) {
+	subArgs := filepath.Join(t.TempDir(), "sub.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("HTTPS_PROXY", "")
+	providerConfig := " \n\t "
+
+	if _, err := runWithProviderConfig(t, "default", &providerConfig); err != nil {
+		t.Fatal(err)
+	}
+	if got := readArgs(t, subArgs); slices.Contains(got, "-pc") {
+		t.Errorf("blank providerConfig must not pass -pc, got %v", got)
+	}
+}
+
+func TestExecute_InvalidProviderConfigIsFatalAndNotPassedToTool(t *testing.T) {
+	subArgs := filepath.Join(t.TempDir(), "sub.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("HTTPS_PROXY", "")
+	providerConfig := "securitytrails: [unterminated"
+
+	_, err := runWithProviderConfig(t, "default", &providerConfig)
+	if err == nil || !strings.Contains(err.Error(), "fatal:") || strings.Contains(err.Error(), "unterminated") {
+		t.Fatalf("want fatal config error without echoing the config, got %v", err)
+	}
+	if _, statErr := os.Stat(subArgs); !os.IsNotExist(statErr) {
+		t.Errorf("subfinder must not start for an invalid provider config")
 	}
 }
 

@@ -14,11 +14,23 @@ import (
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 	"github.com/oasm-platform/oasm-connectors/sdk/dnsforward"
+	"gopkg.in/yaml.v3"
 )
 
 // hardTimeout bounds the whole pipeline; the manifest's timeoutSeconds (1800s)
 // sits above it so the adapter reports a clean error before the container dies.
 const hardTimeout = 25 * time.Minute
+
+// maxProviderConfigBytes bounds the optional provider-config.yaml so a bad
+// profile cannot make the adapter hold or write an unbounded document.
+const maxProviderConfigBytes = 64 << 10
+
+// subfinderConfig is the per-job config profile (OASM_CONFIG / ExecuteJob).
+// providerConfig is optional: absent means Subfinder's default anonymous
+// sources, exactly like a job without a config profile.
+type subfinderConfig struct {
+	ProviderConfig string `json:"providerConfig"`
+}
 
 // forwarderListen is where the DNS forwarder binds (dnsforward's default). A
 // var so tests can bind a free port: 5353 is often taken by mDNS on dev hosts.
@@ -42,6 +54,12 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return err
 	}
 
+	providerConfigPath, cleanupProviderConfig, err := writeProviderConfig(ctx)
+	if err != nil {
+		return err
+	}
+	defer cleanupProviderConfig()
+
 	runCtx, cancel := context.WithTimeout(ctx, hardTimeout)
 	defer cancel()
 
@@ -53,7 +71,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	subBin := envOr("SUBFINDER_BIN", "subfinder")
 	dnsxBin := envOr("DNSX_BIN", "dnsx")
 
-	sub := exec.CommandContext(runCtx, subBin, buildSubfinderArgs(target, os.Getenv("HTTPS_PROXY"))...)
+	sub := exec.CommandContext(runCtx, subBin, buildSubfinderArgs(target, os.Getenv("HTTPS_PROXY"), providerConfigPath)...)
 	subOut, err := sub.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("subfinder: stdout pipe: %w", err)
@@ -142,6 +160,53 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return fmt.Errorf("retryable: dnsx: unreadable output line %q", unreadable)
 	}
 	return nil
+}
+
+// writeProviderConfig materializes the optional provider-config.yaml in a
+// one-off 0600 temp file for this execution. It returns an empty path (and a
+// no-op cleanup) when no usable config was supplied, leaving the default
+// env/argv path untouched. The file lives outside $HOME so warm-pool reuse
+// cannot leak one job's keys into another.
+func writeProviderConfig(ctx context.Context) (string, func(), error) {
+	cfg, err := connector.LoadConfig[subfinderConfig](ctx)
+	if err != nil {
+		return "", nil, fmt.Errorf("fatal: subfinder: %v", err)
+	}
+	raw := strings.TrimSpace(cfg.ProviderConfig)
+	if raw == "" {
+		return "", func() {}, nil
+	}
+	if len(raw) > maxProviderConfigBytes {
+		return "", nil, fmt.Errorf("fatal: subfinder: providerConfig exceeds %d bytes", maxProviderConfigBytes)
+	}
+	var providers map[string][]string
+	if err := yaml.Unmarshal([]byte(raw), &providers); err != nil {
+		return "", nil, fmt.Errorf("fatal: subfinder: providerConfig must be a YAML mapping of source names to API-key lists")
+	}
+	if len(providers) == 0 {
+		return "", func() {}, nil
+	}
+	f, err := os.CreateTemp("", "subfinder-provider-*.yaml")
+	if err != nil {
+		return "", nil, fmt.Errorf("fatal: subfinder: create provider config: %w", err)
+	}
+	path := f.Name()
+	cleanup := func() { _ = os.Remove(path) }
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		cleanup()
+		return "", nil, fmt.Errorf("fatal: subfinder: write provider config: %w", err)
+	}
+	if _, err := f.WriteString(raw); err != nil {
+		_ = f.Close()
+		cleanup()
+		return "", nil, fmt.Errorf("fatal: subfinder: write provider config: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("fatal: subfinder: write provider config: %w", err)
+	}
+	return path, cleanup, nil
 }
 
 // scanDnsx reads dnsx -json output and calls emit per record line. Non-JSON
