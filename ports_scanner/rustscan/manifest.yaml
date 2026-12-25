@@ -1,7 +1,7 @@
 name: RustScan
 slug: rustscan
-version: 2.4.1
-image: ghcr.io/oasm-platform/connector-rustscan:2.4.1
+version: 3.0.0
+image: ghcr.io/oasm-platform/connector-rustscan:3.0.0
 author: 'oasm'
 pricingTier: [free]
 egress: direct
@@ -35,7 +35,7 @@ configSchema:
     ports:
       type: string
       title: Ports
-      description: 'Comma-separated ports handed to rustscan -p, e.g. "22,80,443". Numbers only — a range belongs in "range" (rustscan -p rejects "1-1024"). Takes precedence over range.'
+      description: 'Comma-separated ports handed to rustscan -p, e.g. "22,80,443". Numbers only — a range belongs in "range". Takes precedence over range.'
       ui:placeholder: '22,80,443'
     range:
       type: string

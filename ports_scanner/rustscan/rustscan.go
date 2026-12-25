@@ -8,10 +8,9 @@ import (
 // rustscanConfig mirrors manifest.yaml configSchema. Keys are camelCase to match
 // the OASM_CONFIG JSON shape the Worker ships per job.
 //
-// There is no "top" knob on purpose: `--top` claims "use the top 1000 ports" but
-// scans the whole 1-65535 range in both 2.3.0 and 2.4.1 (verified: a listener on
-// 55555 is still reported with --top). Exposing a flag that silently ignores
-// what it documents is worse than not exposing it.
+// There is no "top" knob on purpose: `--top` scans the `ports` list of
+// rustscan's config file, and the adapter always runs with -n (no config file),
+// so there is no list for it to use.
 type rustscanConfig struct {
 	Ports     string `json:"ports"`     // rustscan -p: comma-separated list, e.g. "80,443"
 	Range     string `json:"range"`     // rustscan -r: start-end, e.g. "1-1024"; ignored when Ports is set
@@ -28,7 +27,8 @@ func portInRange(n int) bool { return n >= 1 && n <= 65535 }
 // validPortList accepts rustscan -p grammar only: a comma-separated list of
 // digits. Everything else is rejected before it reaches argv, so a malformed or
 // hostile spec cannot smuggle a flag into the rustscan command line. Ranges are
-// NOT accepted here — rustscan -p rejects "1-1000" (exit 2), that is -r.
+// NOT accepted here: they have their own field (range, -r), although rustscan -p
+// takes them too since 3.0.0.
 func validPortList(s string) bool {
 	if s == "" {
 		return false
