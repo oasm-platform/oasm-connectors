@@ -33,12 +33,36 @@ configSchema:
   type: object
   additionalProperties: false
   properties:
-    providerConfig:
+    securitytrailsApiKey:
       type: string
-      title: Subfinder provider config
-      description: 'Optional YAML mapping source names to API key lists, e.g. securitytrails: ["key"]. Leave empty to use Subfinder default anonymous sources.'
+      title: SecurityTrails API key
+      description: 'Optional. Comma-separate multiple keys.'
       ui:widget: password
-      maxLength: 65536
+      maxLength: 4096
+    shodanApiKey:
+      type: string
+      title: Shodan API key
+      description: 'Optional. Comma-separate multiple keys.'
+      ui:widget: password
+      maxLength: 4096
+    virustotalApiKey:
+      type: string
+      title: VirusTotal API key
+      description: 'Optional. Comma-separate multiple keys.'
+      ui:widget: password
+      maxLength: 4096
+    githubApiKey:
+      type: string
+      title: GitHub token
+      description: 'Optional. Comma-separate multiple tokens. Selects the github source.'
+      ui:widget: password
+      maxLength: 4096
+    netlasApiKey:
+      type: string
+      title: Netlas API key
+      description: 'Optional. Comma-separate multiple keys. Selects the netlas source.'
+      ui:widget: password
+      maxLength: 4096
 resourceDefaults:
   cpu: 500m
   memory: 512Mi

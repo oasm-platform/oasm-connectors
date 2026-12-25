@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,15 +22,44 @@ import (
 // sits above it so the adapter reports a clean error before the container dies.
 const hardTimeout = 25 * time.Minute
 
-// maxProviderConfigBytes bounds the optional provider-config.yaml so a bad
-// profile cannot make the adapter hold or write an unbounded document.
-const maxProviderConfigBytes = 64 << 10
+// maxAPIKeyFieldBytes bounds one API-key field (which may hold several
+// comma-separated keys) so a bad profile cannot make the adapter hold or write
+// an unbounded document. Keep in sync with configSchema.maxLength.
+const maxAPIKeyFieldBytes = 4096
 
-// subfinderConfig is the per-job config profile (OASM_CONFIG / ExecuteJob).
-// providerConfig is optional: absent means Subfinder's default anonymous
-// sources, exactly like a job without a config profile.
-type subfinderConfig struct {
-	ProviderConfig string `json:"providerConfig"`
+// providerKeyFields maps a config-profile field to its subfinder source name.
+// Adding a provider is one schema property plus one entry here. `isDefault`
+// mirrors the source's IsDefault() in the pinned subfinder release: non-default
+// sources must be selected explicitly with -s alongside the default sources.
+type providerKeyField struct {
+	field     string
+	source    string
+	isDefault bool
+}
+
+var providerKeyFields = []providerKeyField{
+	// securitytrails, shodan and virustotal are default sources; selecting the
+	// default set picks them up when a key is present.
+	{field: "securitytrailsApiKey", source: "securitytrails", isDefault: true},
+	{field: "shodanApiKey", source: "shodan", isDefault: true},
+	{field: "virustotalApiKey", source: "virustotal", isDefault: true},
+	// github and netlas are not in subfinder's default source set.
+	{field: "githubApiKey", source: "github", isDefault: false},
+	{field: "netlasApiKey", source: "netlas", isDefault: false},
+}
+
+// defaultSubfinderSources is the sorted IsDefault() source set of subfinder
+// v2.17.0. Selecting a non-default source with -s replaces the default
+// selection, so the adapter passes this whole set plus the non-default source.
+// Re-check when the Dockerfile's subfinder version changes.
+var defaultSubfinderSources = []string{
+	"alienvault", "anubis", "bevigil", "bufferover", "builtwith", "c99", "censys",
+	"certspotter", "chaos", "chinaz", "crtname", "crtsh", "digitalyama", "digitorus",
+	"dnsdumpster", "dnsrepo", "domainsproject", "driftnet", "fofa", "fullhunt",
+	"hackertarget", "intelx", "leakix", "onyphe", "profundis", "quake", "reconeer",
+	"redhuntlabs", "robtex", "rsecloud", "scanmalware", "securitytrails", "shodan",
+	"shodanct", "subdomaincenter", "submd", "urlscan", "virustotal", "whoisxmlapi",
+	"windvane",
 }
 
 // forwarderListen is where the DNS forwarder binds (dnsforward's default). A
@@ -54,7 +84,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return err
 	}
 
-	providerConfigPath, cleanupProviderConfig, err := writeProviderConfig(ctx)
+	providerConfigPath, providerSources, cleanupProviderConfig, err := writeProviderConfig(ctx)
 	if err != nil {
 		return err
 	}
@@ -71,7 +101,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	subBin := envOr("SUBFINDER_BIN", "subfinder")
 	dnsxBin := envOr("DNSX_BIN", "dnsx")
 
-	sub := exec.CommandContext(runCtx, subBin, buildSubfinderArgs(target, os.Getenv("HTTPS_PROXY"), providerConfigPath)...)
+	sub := exec.CommandContext(runCtx, subBin, buildSubfinderArgs(target, os.Getenv("HTTPS_PROXY"), providerConfigPath, providerSources)...)
 	subOut, err := sub.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("subfinder: stdout pipe: %w", err)
@@ -162,51 +192,91 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	return nil
 }
 
-// writeProviderConfig materializes the optional provider-config.yaml in a
-// one-off 0600 temp file for this execution. It returns an empty path (and a
-// no-op cleanup) when no usable config was supplied, leaving the default
-// env/argv path untouched. The file lives outside $HOME so warm-pool reuse
-// cannot leak one job's keys into another.
-func writeProviderConfig(ctx context.Context) (string, func(), error) {
-	cfg, err := connector.LoadConfig[subfinderConfig](ctx)
+// writeProviderConfig builds the optional provider-config.yaml from the
+// per-provider API-key fields, materializes it in a one-off 0600 temp file for
+// this execution, and returns the sources argument needed for non-default
+// providers. It returns an empty path, nil sources and a no-op cleanup when no
+// usable key was supplied, leaving the default argv/env behavior untouched. The
+// file lives outside $HOME so warm-pool reuse cannot leak one job's keys into
+// another.
+func writeProviderConfig(ctx context.Context) (string, []string, func(), error) {
+	cfg, err := connector.LoadConfig[map[string]string](ctx)
 	if err != nil {
-		return "", nil, fmt.Errorf("fatal: subfinder: %v", err)
+		return "", nil, nil, fmt.Errorf("fatal: subfinder: %v", err)
 	}
-	raw := strings.TrimSpace(cfg.ProviderConfig)
-	if raw == "" {
-		return "", func() {}, nil
-	}
-	if len(raw) > maxProviderConfigBytes {
-		return "", nil, fmt.Errorf("fatal: subfinder: providerConfig exceeds %d bytes", maxProviderConfigBytes)
-	}
-	var providers map[string][]string
-	if err := yaml.Unmarshal([]byte(raw), &providers); err != nil {
-		return "", nil, fmt.Errorf("fatal: subfinder: providerConfig must be a YAML mapping of source names to API-key lists")
+	providers := map[string][]string{}
+	for _, f := range providerKeyFields {
+		raw, ok := (*cfg)[f.field]
+		if !ok || strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if len(raw) > maxAPIKeyFieldBytes {
+			return "", nil, nil, fmt.Errorf("fatal: subfinder: %s exceeds %d bytes", f.field, maxAPIKeyFieldBytes)
+		}
+		if keys := splitProviderKeys(raw); len(keys) > 0 {
+			providers[f.source] = keys
+		}
 	}
 	if len(providers) == 0 {
-		return "", func() {}, nil
+		return "", nil, func() {}, nil
+	}
+
+	// -s replaces subfinder's default source selection, so when selecting a
+	// non-default keyed source we must pass the default set as well. Default
+	// keyed sources (securitytrails, shodan, virustotal) are already selected
+	// by the default set, so they need no -s.
+	var extraSources []string
+	for _, f := range providerKeyFields {
+		if !f.isDefault && len(providers[f.source]) > 0 {
+			extraSources = append(extraSources, f.source)
+		}
+	}
+	var sources []string
+	if len(extraSources) > 0 {
+		sources = append(slices.Clone(defaultSubfinderSources), extraSources...)
+		slices.Sort(sources)
+	}
+
+	body, err := yaml.Marshal(providers)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("fatal: subfinder: encode provider config: %w", err)
 	}
 	f, err := os.CreateTemp("", "subfinder-provider-*.yaml")
 	if err != nil {
-		return "", nil, fmt.Errorf("fatal: subfinder: create provider config: %w", err)
+		return "", nil, nil, fmt.Errorf("fatal: subfinder: create provider config: %w", err)
 	}
 	path := f.Name()
 	cleanup := func() { _ = os.Remove(path) }
 	if err := f.Chmod(0o600); err != nil {
 		_ = f.Close()
 		cleanup()
-		return "", nil, fmt.Errorf("fatal: subfinder: write provider config: %w", err)
+		return "", nil, nil, fmt.Errorf("fatal: subfinder: write provider config: %w", err)
 	}
-	if _, err := f.WriteString(raw); err != nil {
+	if _, err := f.Write(body); err != nil {
 		_ = f.Close()
 		cleanup()
-		return "", nil, fmt.Errorf("fatal: subfinder: write provider config: %w", err)
+		return "", nil, nil, fmt.Errorf("fatal: subfinder: write provider config: %w", err)
 	}
 	if err := f.Close(); err != nil {
 		cleanup()
-		return "", nil, fmt.Errorf("fatal: subfinder: write provider config: %w", err)
+		return "", nil, nil, fmt.Errorf("fatal: subfinder: write provider config: %w", err)
 	}
-	return path, cleanup, nil
+	return path, sources, cleanup, nil
+}
+
+// splitProviderKeys parses a key field. Commas (and newlines, for the JSON
+// profile editor) separate multiple keys; surrounding whitespace is ignored
+// and duplicates are dropped. API keys are single tokens without commas.
+func splitProviderKeys(v string) []string {
+	var keys []string
+	for _, part := range strings.FieldsFunc(v, func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r'
+	}) {
+		if k := strings.TrimSpace(part); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return dedupe(keys)
 }
 
 // scanDnsx reads dnsx -json output and calls emit per record line. Non-JSON

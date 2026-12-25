@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"gopkg.in/yaml.v3"
 )
 
 var (
@@ -46,18 +47,18 @@ func buildFakes(t *testing.T) {
 }
 
 func run(t *testing.T, mode string) ([]connector.Finding, error) {
-	return runWithProviderConfig(t, mode, nil)
+	return runWithConfig(t, mode, nil)
 }
 
-func runWithProviderConfig(t *testing.T, mode string, providerConfig *string) ([]connector.Finding, error) {
+func runWithConfig(t *testing.T, mode string, cfg map[string]string) ([]connector.Finding, error) {
 	t.Helper()
 	buildFakes(t)
 	forwarderListen = "127.0.0.1:0"
 	t.Cleanup(func() { forwarderListen = "127.0.0.1:5353" })
 	t.Setenv("FAKE_MODE", mode)
 	ctx := context.Background()
-	if providerConfig != nil {
-		raw, err := json.Marshal(map[string]string{"providerConfig": *providerConfig})
+	if cfg != nil {
+		raw, err := json.Marshal(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,52 +208,71 @@ func TestExecute_OmitsProxyWhenUnset(t *testing.T) {
 	}
 }
 
+type pcDump struct {
+	Found   bool   `json:"found"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Mode    int    `json:"mode"`
+	Error   string `json:"error"`
+}
+
+func readPCDump(t *testing.T, path string) pcDump {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d pcDump
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func flagValue(args []string, flag string) string {
+	for i, arg := range args {
+		if arg == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
 func TestExecute_UsesProviderConfigFile(t *testing.T) {
 	dir := t.TempDir()
 	subArgs := filepath.Join(dir, "sub.json")
-	pcDump := filepath.Join(dir, "pc.json")
+	pcDumpPath := filepath.Join(dir, "pc.json")
 	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
-	t.Setenv("FAKE_SUBFINDER_PC_DUMP", pcDump)
+	t.Setenv("FAKE_SUBFINDER_PC_DUMP", pcDumpPath)
 	t.Setenv("HTTPS_PROXY", "")
-	providerConfig := "securitytrails:\n  - super-secret-key\n"
 
-	if _, err := runWithProviderConfig(t, "default", &providerConfig); err != nil {
+	cfg := map[string]string{"securitytrailsApiKey": "super-secret-key"}
+	if _, err := runWithConfig(t, "default", cfg); err != nil {
 		t.Fatal(err)
 	}
 
 	args := readArgs(t, subArgs)
-	var path string
-	for i, arg := range args {
-		if arg == "-pc" && i+1 < len(args) {
-			path = args[i+1]
-		}
-	}
+	path := flagValue(args, "-pc")
 	if path == "" {
 		t.Fatalf("subfinder argv has no -pc path: %v", args)
 	}
-	if len(args) != 6 || !slices.Equal(args[:4], []string{"-duc", "-silent", "-d", "example.com"}) {
-		t.Errorf("unexpected subfinder argv: %v", args)
+	if want := []string{"-duc", "-silent", "-d", "example.com", "-pc", path}; !slices.Equal(args, want) {
+		t.Errorf("subfinder argv = %v, want %v", args, want)
+	}
+	if slices.Contains(args, "-s") {
+		t.Errorf("default provider must not add -s, got %v", args)
 	}
 
-	raw, err := os.ReadFile(pcDump)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var dump struct {
-		Found   bool   `json:"found"`
-		Path    string `json:"path"`
-		Content string `json:"content"`
-		Mode    int    `json:"mode"`
-		Error   string `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &dump); err != nil {
-		t.Fatal(err)
-	}
+	dump := readPCDump(t, pcDumpPath)
 	if !dump.Found || dump.Error != "" || dump.Path != path {
 		t.Fatalf("provider config was not readable at %q: %+v", path, dump)
 	}
-	if dump.Content != strings.TrimSpace(providerConfig) {
-		t.Errorf("provider config content = %q, want %q", dump.Content, strings.TrimSpace(providerConfig))
+	var providers map[string][]string
+	if err := yaml.Unmarshal([]byte(dump.Content), &providers); err != nil {
+		t.Fatalf("provider config is not valid YAML: %v\n%s", err, dump.Content)
+	}
+	if want := map[string][]string{"securitytrails": {"super-secret-key"}}; !reflect.DeepEqual(providers, want) {
+		t.Errorf("provider config = %v, want %v", providers, want)
 	}
 	if dump.Mode != 0o600 {
 		t.Errorf("provider config mode = %o, want 600", dump.Mode)
@@ -262,32 +282,91 @@ func TestExecute_UsesProviderConfigFile(t *testing.T) {
 	}
 }
 
-func TestExecute_WhitespaceProviderConfigUsesDefaultPath(t *testing.T) {
-	subArgs := filepath.Join(t.TempDir(), "sub.json")
+func TestExecute_GeneratesProviderConfigAndSelectsNonDefaultSources(t *testing.T) {
+	dir := t.TempDir()
+	subArgs := filepath.Join(dir, "sub.json")
+	pcDumpPath := filepath.Join(dir, "pc.json")
 	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("FAKE_SUBFINDER_PC_DUMP", pcDumpPath)
 	t.Setenv("HTTPS_PROXY", "")
-	providerConfig := " \n\t "
 
-	if _, err := runWithProviderConfig(t, "default", &providerConfig); err != nil {
+	cfg := map[string]string{
+		"securitytrailsApiKey": "st-1, st-2\nst-3\nst-1",
+		"shodanApiKey":         "shodan-key",
+		"virustotalApiKey":     "vt-key",
+		"githubApiKey":         "gh-key",
+		"netlasApiKey":         "netlas-key",
+	}
+	if _, err := runWithConfig(t, "default", cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := readArgs(t, subArgs); slices.Contains(got, "-pc") {
-		t.Errorf("blank providerConfig must not pass -pc, got %v", got)
+
+	args := readArgs(t, subArgs)
+	path := flagValue(args, "-pc")
+	if path == "" {
+		t.Fatalf("subfinder argv has no -pc path: %v", args)
+	}
+	wantSources := append(slices.Clone(defaultSubfinderSources), "github", "netlas")
+	slices.Sort(wantSources)
+	if got := flagValue(args, "-s"); got != strings.Join(wantSources, ",") {
+		t.Errorf("-s = %q, want defaults plus github and netlas: %q", got, strings.Join(wantSources, ","))
+	}
+	if want := []string{"-duc", "-silent", "-d", "example.com", "-pc", path, "-s", strings.Join(wantSources, ",")}; !slices.Equal(args, want) {
+		t.Errorf("subfinder argv = %v, want %v", args, want)
+	}
+
+	dump := readPCDump(t, pcDumpPath)
+	var providers map[string][]string
+	if err := yaml.Unmarshal([]byte(dump.Content), &providers); err != nil {
+		t.Fatalf("provider config is not valid YAML: %v\n%s", err, dump.Content)
+	}
+	want := map[string][]string{
+		"securitytrails": {"st-1", "st-2", "st-3"},
+		"shodan":         {"shodan-key"},
+		"virustotal":     {"vt-key"},
+		"github":         {"gh-key"},
+		"netlas":         {"netlas-key"},
+	}
+	if !reflect.DeepEqual(providers, want) {
+		t.Errorf("provider config = %v, want %v", providers, want)
+	}
+	if dump.Mode != 0o600 {
+		t.Errorf("provider config mode = %o, want 600", dump.Mode)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("provider config temp file still exists after Execute: %v", err)
 	}
 }
 
-func TestExecute_InvalidProviderConfigIsFatalAndNotPassedToTool(t *testing.T) {
+func TestExecute_BlankProviderFieldsUseDefaultPath(t *testing.T) {
 	subArgs := filepath.Join(t.TempDir(), "sub.json")
 	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
 	t.Setenv("HTTPS_PROXY", "")
-	providerConfig := "securitytrails: [unterminated"
 
-	_, err := runWithProviderConfig(t, "default", &providerConfig)
-	if err == nil || !strings.Contains(err.Error(), "fatal:") || strings.Contains(err.Error(), "unterminated") {
-		t.Fatalf("want fatal config error without echoing the config, got %v", err)
+	cfg := map[string]string{
+		"securitytrailsApiKey": " \n\t ",
+		"githubApiKey":         ",",
+	}
+	if _, err := runWithConfig(t, "default", cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := readArgs(t, subArgs); !slices.Equal(got, []string{"-duc", "-silent", "-d", "example.com"}) {
+		t.Errorf("blank provider fields must keep default argv, got %v", got)
+	}
+}
+
+func TestExecute_OversizedProviderFieldIsFatalAndNotPassedToTool(t *testing.T) {
+	subArgs := filepath.Join(t.TempDir(), "sub.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("HTTPS_PROXY", "")
+	secret := strings.Repeat("k", maxAPIKeyFieldBytes+1)
+
+	_, err := runWithConfig(t, "default", map[string]string{"shodanApiKey": secret})
+	if err == nil || !strings.Contains(err.Error(), "fatal:") || !strings.Contains(err.Error(), "shodanApiKey") || strings.Contains(err.Error(), strings.Repeat("k", 32)) {
+		t.Fatalf("want fatal field error without echoing the key, got %v", err)
 	}
 	if _, statErr := os.Stat(subArgs); !os.IsNotExist(statErr) {
-		t.Errorf("subfinder must not start for an invalid provider config")
+		t.Errorf("subfinder must not start for an oversized provider field")
 	}
 }
 
