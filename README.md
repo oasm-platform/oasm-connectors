@@ -131,7 +131,8 @@ Written by hand, validated at aggregation time. Unknown fields are rejected, so 
 | `homepage` | no | Non-empty string when set. |
 | `repositoryUrl` | no | Non-empty string when set. |
 | `supportUrl` | no | Non-empty string when set. |
-| `configSchema` | no | JSON Schema for the tool profile, shared by every capability. Adapters read it as `OASM_CONFIG`. |
+| `configSchema` | no | JSON Schema for the tool profile, shared by every capability. Adapters read it via `connector.LoadConfig` (the per-job config arrives in-band; older SDKs read `OASM_CONFIG`). |
+| `configInband` | no | Set `true` for SDK connectors that read their config from `ExecuteJob`; the worker then leaves `OASM_CONFIG` out of the container env. Set it only when the connector image is built on a current SDK. |
 | `resourceDefaults` | no | Scheduler hints, e.g. `cpu`, `memory`, `timeoutSeconds`. |
 | `egress` | no | `proxy` (default) routes the container's traffic through the worker egress proxy; `direct` skips it, for port scanners whose raw TCP/UDP probes a proxy cannot carry. |
 | `preinstalled` | no | Set `true` to install the connector in every workspace; it cannot be uninstalled. |
