@@ -73,7 +73,7 @@ func validateConfig(cfg *rustscanConfig) error {
 
 // Execute runs rustscan in greppable mode and streams one Finding per open port.
 //
-// Exit-code semantics, verified against 2.3.0 and 2.4.1: 0 means the scan
+// Exit-code semantics, verified against 2.4.1 and 3.0.0: 0 means the scan
 // completed, even when every port was closed (a clean, zero-findings run); 2 is
 // clap rejecting our own argv (our bug or a bad profile, never retryable); any
 // other nonzero exit is rustscan itself failing and is retryable. rustscan can

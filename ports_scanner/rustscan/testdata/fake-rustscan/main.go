@@ -33,7 +33,7 @@ func main() {
 		os.Exit(0)
 	case "badargs":
 		// clap rejecting our argv: stderr only, exit 2.
-		fmt.Fprintln(os.Stderr, "error: invalid value '1-1000' for '--ports <PORTS>'")
+		fmt.Fprintln(os.Stderr, "error: unexpected argument '--bogus' found")
 		os.Exit(2)
 	case "fail":
 		// rustscan itself failed; real runs can leave both streams empty.

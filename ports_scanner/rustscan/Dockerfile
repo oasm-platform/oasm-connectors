@@ -10,20 +10,20 @@ RUN cd ports_scanner/rustscan && CGO_ENABLED=0 GOWORK=off go build -trimpath -o 
 
 # rustscan has no distro package, and the official image stopped at 2.3.0 (the
 # 2.4.1 release dropped its Dockerfile), so the binary comes from the pinned
-# GitHub release asset and its digest is verified before it is unpacked. The
-# asset is a zip wrapping a tar.gz — hence unzip -p | tar -xz. The binary is
-# musl-static, which is why it runs on alpine unchanged; it needs no nmap (the
-# adapter stays in greppable mode, which is what disables rustscan's nmap pass).
+# GitHub release asset and its digest (also listed in the release's SHA256SUMS)
+# is verified before it is unpacked. The binary is musl-static, which is why it
+# runs on alpine unchanged; it needs no nmap (the adapter stays in greppable
+# mode, which is what disables rustscan's nmap pass).
 # ponytail: x86_64 only, matching what CI builds; add the aarch64 asset
-# (aarch64-linux-rustscan.zip + its digest) when an arm64 image is needed.
+# (aarch64-linux-rustscan.tar.gz + its digest) when an arm64 image is needed.
 FROM alpine:3.25 AS rustscan
-ARG RUSTSCAN_VERSION=2.4.1
-ARG RUSTSCAN_SHA256=f3a4365d939e3b81f25ba8c37852ce9ac9e938c3cc882c5b3e6fff6152c740be
-RUN apk add --no-cache curl unzip \
- && curl -fsSL -o /tmp/rustscan.zip "https://github.com/bee-san/RustScan/releases/download/${RUSTSCAN_VERSION}/x86_64-linux-rustscan.tar.gz.zip" \
- && echo "${RUSTSCAN_SHA256}  /tmp/rustscan.zip" | sha256sum -c - \
+ARG RUSTSCAN_VERSION=3.0.0
+ARG RUSTSCAN_SHA256=f9cd060177e2523a7ba1bd045ab321aef316d0c4273d07aa0fdf211c7dd266ea
+RUN apk add --no-cache curl \
+ && curl -fsSL -o /tmp/rustscan.tar.gz "https://github.com/bee-san/RustScan/releases/download/${RUSTSCAN_VERSION}/x86_64-linux-rustscan.tar.gz" \
+ && echo "${RUSTSCAN_SHA256}  /tmp/rustscan.tar.gz" | sha256sum -c - \
  && mkdir -p /out \
- && unzip -p /tmp/rustscan.zip | tar -xz -C /out \
+ && tar -xzf /tmp/rustscan.tar.gz -C /out rustscan \
  && curl -fsSL -o /out/LICENSE "https://raw.githubusercontent.com/bee-san/RustScan/${RUSTSCAN_VERSION}/LICENSE"
 
 FROM alpine:3.25 AS runtime

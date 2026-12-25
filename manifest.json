@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-25T08:14:38.959427Z",
+  "generatedAt": "2026-12-25T17:02:19.09057Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -3108,8 +3108,8 @@
     {
       "name": "RustScan",
       "slug": "rustscan",
-      "version": "2.4.1",
-      "image": "ghcr.io/oasm-platform/connector-rustscan:2.4.1",
+      "version": "3.0.0",
+      "image": "ghcr.io/oasm-platform/connector-rustscan:3.0.0",
       "author": "oasm",
       "pricingTier": [
         "free"
@@ -3168,7 +3168,7 @@
             "type": "integer"
           },
           "ports": {
-            "description": "Comma-separated ports handed to rustscan -p, e.g. \"22,80,443\". Numbers only — a range belongs in \"range\" (rustscan -p rejects \"1-1024\"). Takes precedence over range.",
+            "description": "Comma-separated ports handed to rustscan -p, e.g. \"22,80,443\". Numbers only — a range belongs in \"range\". Takes precedence over range.",
             "title": "Ports",
             "type": "string",
             "ui:placeholder": "22,80,443"
