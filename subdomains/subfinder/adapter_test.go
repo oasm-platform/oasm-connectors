@@ -370,6 +370,67 @@ func TestExecute_OversizedProviderFieldIsFatalAndNotPassedToTool(t *testing.T) {
 	}
 }
 
+func TestManifestConfigSchemaMatchesProviderFields(t *testing.T) {
+	raw, err := os.ReadFile("manifest.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		ConfigInband bool `yaml:"configInband"`
+		ConfigSchema struct {
+			Required   []string `yaml:"required"`
+			Properties map[string]struct {
+				Type      string `yaml:"type"`
+				UIWidget  string `yaml:"ui:widget"`
+				MaxLength int    `yaml:"maxLength"`
+			} `yaml:"properties"`
+		} `yaml:"configSchema"`
+	}
+	if err := yaml.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if !m.ConfigInband {
+		t.Error("manifest must keep configInband: true so keys stay out of the container env")
+	}
+	if len(m.ConfigSchema.Required) != 0 {
+		t.Errorf("provider fields must remain optional; manifest requires %v", m.ConfigSchema.Required)
+	}
+	if len(m.ConfigSchema.Properties) != len(providerKeyFields) {
+		t.Errorf("configSchema has %d properties, adapter maps %d fields", len(m.ConfigSchema.Properties), len(providerKeyFields))
+	}
+	for _, f := range providerKeyFields {
+		p, ok := m.ConfigSchema.Properties[f.field]
+		if !ok {
+			t.Errorf("adapter field %q missing from configSchema", f.field)
+			continue
+		}
+		if p.Type != "string" || p.UIWidget != "password" || p.MaxLength != maxAPIKeyFieldBytes {
+			t.Errorf("%s schema = %+v, want password string maxLength %d", f.field, p, maxAPIKeyFieldBytes)
+		}
+	}
+}
+
+func TestDefaultSubfinderSources(t *testing.T) {
+	// Pinned to subfinder v2.17.0; update both the list and these assertions
+	// together when the Dockerfile's subfinder version changes.
+	if len(defaultSubfinderSources) != 40 {
+		t.Fatalf("defaultSubfinderSources has %d entries, want 40 for subfinder v2.17.0", len(defaultSubfinderSources))
+	}
+	if !slices.IsSorted(defaultSubfinderSources) || len(slices.Compact(slices.Clone(defaultSubfinderSources))) != len(defaultSubfinderSources) {
+		t.Error("defaultSubfinderSources must be sorted and duplicate-free")
+	}
+	for _, source := range []string{"securitytrails", "shodan", "virustotal", "submd"} {
+		if !slices.Contains(defaultSubfinderSources, source) {
+			t.Errorf("%s should be a default source", source)
+		}
+	}
+	for _, source := range []string{"github", "netlas"} {
+		if slices.Contains(defaultSubfinderSources, source) {
+			t.Errorf("%s is not a default source and must be added via -s when keyed", source)
+		}
+	}
+}
+
 func TestExecute_ToolFailuresAreRetryable(t *testing.T) {
 	for mode, want := range map[string]string{"subfail": "all sources failed", "dnsxfail": "dnsx: boom"} {
 		_, err := run(t, mode)
