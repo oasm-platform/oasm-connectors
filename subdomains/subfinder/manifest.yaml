@@ -1,7 +1,7 @@
 name: Subfinder
 slug: subfinder
-version: 2.17.0
-image: ghcr.io/oasm-platform/connector-subfinder:2.17.0
+version: 2.17.0-1
+image: ghcr.io/oasm-platform/connector-subfinder:2.17.0-1
 author: 'oasm'
 pricingTier: [free]
 homepage: 'https://github.com/projectdiscovery/subfinder'
