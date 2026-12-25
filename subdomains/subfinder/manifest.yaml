@@ -51,6 +51,18 @@ configSchema:
       description: 'Optional. Comma-separate multiple keys.'
       ui:widget: password
       maxLength: 4096
+    fofaCredential:
+      type: string
+      title: 'FOFA credential (email:API key)'
+      description: 'Optional. Subfinder format: email:API key. Comma- or newline-separate multiple credentials.'
+      ui:widget: password
+      maxLength: 4096
+    censysCredential:
+      type: string
+      title: 'Censys credential (PAT[:ORG_ID])'
+      description: 'Optional. Subfinder format: PAT (free) or PAT:ORG_ID (paid). Comma- or newline-separate multiple credentials.'
+      ui:widget: password
+      maxLength: 4096
     githubApiKey:
       type: string
       title: GitHub token

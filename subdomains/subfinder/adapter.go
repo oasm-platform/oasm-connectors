@@ -31,21 +31,40 @@ const maxAPIKeyFieldBytes = 4096
 // Adding a provider is one schema property plus one entry here. `isDefault`
 // mirrors the source's IsDefault() in the pinned subfinder release: non-default
 // sources must be selected explicitly with -s alongside the default sources.
+// Single-key providers use formatAPIKeys; providers whose subfinder source
+// needs a compound credential use a credentialFormat so malformed values fail
+// loudly instead of being silently skipped by the source.
 type providerKeyField struct {
 	field     string
 	source    string
 	isDefault bool
+	format    credentialFormat
 }
+
+type credentialFormat uint8
+
+const (
+	// formatAPIKeys: comma/newline-separated plain API keys/tokens.
+	formatAPIKeys credentialFormat = iota
+	// formatFOFA: comma/newline-separated "email:API-key" pairs.
+	formatFOFA
+	// formatCensys: comma/newline-separated "PAT" or "PAT:ORG_ID".
+	formatCensys
+)
 
 var providerKeyFields = []providerKeyField{
 	// securitytrails, shodan and virustotal are default sources; selecting the
 	// default set picks them up when a key is present.
-	{field: "securitytrailsApiKey", source: "securitytrails", isDefault: true},
-	{field: "shodanApiKey", source: "shodan", isDefault: true},
-	{field: "virustotalApiKey", source: "virustotal", isDefault: true},
+	{field: "securitytrailsApiKey", source: "securitytrails", isDefault: true, format: formatAPIKeys},
+	{field: "shodanApiKey", source: "shodan", isDefault: true, format: formatAPIKeys},
+	{field: "virustotalApiKey", source: "virustotal", isDefault: true, format: formatAPIKeys},
+	// fofa and censys are default sources but need compound credentials:
+	// fofa = email:API-key; censys = PAT or PAT:ORG_ID.
+	{field: "fofaCredential", source: "fofa", isDefault: true, format: formatFOFA},
+	{field: "censysCredential", source: "censys", isDefault: true, format: formatCensys},
 	// github and netlas are not in subfinder's default source set.
-	{field: "githubApiKey", source: "github", isDefault: false},
-	{field: "netlasApiKey", source: "netlas", isDefault: false},
+	{field: "githubApiKey", source: "github", isDefault: false, format: formatAPIKeys},
+	{field: "netlasApiKey", source: "netlas", isDefault: false, format: formatAPIKeys},
 }
 
 // defaultSubfinderSources is the sorted IsDefault() source set of subfinder
@@ -213,7 +232,11 @@ func writeProviderConfig(ctx context.Context) (string, []string, func(), error) 
 		if len(raw) > maxAPIKeyFieldBytes {
 			return "", nil, nil, fmt.Errorf("fatal: subfinder: %s exceeds %d bytes", f.field, maxAPIKeyFieldBytes)
 		}
-		if keys := splitProviderKeys(raw); len(keys) > 0 {
+		keys, err := parseProviderField(f, raw)
+		if err != nil {
+			return "", nil, nil, fmt.Errorf("fatal: subfinder: %s: %v", f.field, err)
+		}
+		if len(keys) > 0 {
 			providers[f.source] = keys
 		}
 	}
@@ -264,10 +287,59 @@ func writeProviderConfig(ctx context.Context) (string, []string, func(), error) 
 	return path, sources, cleanup, nil
 }
 
-// splitProviderKeys parses a key field. Commas (and newlines, for the JSON
-// profile editor) separate multiple keys; surrounding whitespace is ignored
-// and duplicates are dropped. API keys are single tokens without commas.
-func splitProviderKeys(v string) []string {
+// parseProviderField normalizes one config field into provider-config.yaml
+// values. Errors never include the supplied value, only the expected format.
+func parseProviderField(f providerKeyField, raw string) ([]string, error) {
+	tokens := splitCredentialTokens(raw)
+	switch f.format {
+	case formatAPIKeys:
+		return dedupe(tokens), nil
+	case formatFOFA:
+		keys := make([]string, 0, len(tokens))
+		for _, token := range tokens {
+			parts := strings.Split(token, ":")
+			if len(parts) != 2 {
+				return nil, errors.New("expected email:API-key")
+			}
+			email, apiKey := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+			if email == "" || apiKey == "" {
+				return nil, errors.New("expected non-empty email:API-key")
+			}
+			keys = append(keys, email+":"+apiKey)
+		}
+		return dedupe(keys), nil
+	case formatCensys:
+		keys := make([]string, 0, len(tokens))
+		for _, token := range tokens {
+			parts := strings.Split(token, ":")
+			switch len(parts) {
+			case 1:
+				pat := strings.TrimSpace(parts[0])
+				if pat == "" {
+					return nil, errors.New("expected PAT or PAT:ORG_ID")
+				}
+				keys = append(keys, pat)
+			case 2:
+				pat, orgID := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+				if pat == "" || orgID == "" {
+					return nil, errors.New("expected non-empty PAT or PAT:ORG_ID")
+				}
+				keys = append(keys, pat+":"+orgID)
+			default:
+				return nil, errors.New("expected PAT or PAT:ORG_ID")
+			}
+		}
+		return dedupe(keys), nil
+	default:
+		return nil, fmt.Errorf("unsupported credential format %d", f.format)
+	}
+}
+
+// splitCredentialTokens splits one config field into entries. Commas and
+// newlines (the JSON profile editor) separate entries; surrounding whitespace
+// is ignored and empty entries are dropped. Duplicate removal is done by the
+// caller after any provider-specific normalization.
+func splitCredentialTokens(v string) []string {
 	var keys []string
 	for _, part := range strings.FieldsFunc(v, func(r rune) bool {
 		return r == ',' || r == '\n' || r == '\r'
@@ -276,7 +348,7 @@ func splitProviderKeys(v string) []string {
 			keys = append(keys, k)
 		}
 	}
-	return dedupe(keys)
+	return keys
 }
 
 // scanDnsx reads dnsx -json output and calls emit per record line. Non-JSON

@@ -229,6 +229,19 @@ func readPCDump(t *testing.T, path string) pcDump {
 	return d
 }
 
+func readProviderConfig(t *testing.T, path string) map[string][]string {
+	t.Helper()
+	d := readPCDump(t, path)
+	if !d.Found || d.Error != "" {
+		t.Fatalf("provider config was not readable at %q: %+v", d.Path, d)
+	}
+	var providers map[string][]string
+	if err := yaml.Unmarshal([]byte(d.Content), &providers); err != nil {
+		t.Fatalf("provider config is not valid YAML: %v\n%s", err, d.Content)
+	}
+	return providers
+}
+
 func flagValue(args []string, flag string) string {
 	for i, arg := range args {
 		if arg == flag && i+1 < len(args) {
@@ -338,6 +351,84 @@ func TestExecute_GeneratesProviderConfigAndSelectsNonDefaultSources(t *testing.T
 	}
 }
 
+func TestExecute_FofaAndCensysCredentials(t *testing.T) {
+	dir := t.TempDir()
+	subArgs := filepath.Join(dir, "sub.json")
+	pcDumpPath := filepath.Join(dir, "pc.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("FAKE_SUBFINDER_PC_DUMP", pcDumpPath)
+	t.Setenv("HTTPS_PROXY", "")
+
+	cfg := map[string]string{
+		"fofaCredential":   "alice@example.com:secret, bob@example.com:key2\n alice@example.com:secret ",
+		"censysCredential": " pat1 , pat2:org-1\npat1 ",
+	}
+	if _, err := runWithConfig(t, "default", cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	args := readArgs(t, subArgs)
+	path := flagValue(args, "-pc")
+	if path == "" {
+		t.Fatalf("subfinder argv has no -pc path: %v", args)
+	}
+	if want := []string{"-duc", "-silent", "-d", "example.com", "-pc", path}; !slices.Equal(args, want) {
+		t.Errorf("subfinder argv = %v, want %v", args, want)
+	}
+	if slices.Contains(args, "-s") {
+		t.Errorf("fofa and censys are default sources and need no -s, got %v", args)
+	}
+
+	got := readProviderConfig(t, pcDumpPath)
+	want := map[string][]string{
+		"fofa":   {"alice@example.com:secret", "bob@example.com:key2"},
+		"censys": {"pat1", "pat2:org-1"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("provider config = %v, want %v", got, want)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("provider config temp file still exists after Execute: %v", err)
+	}
+}
+
+func TestExecute_InvalidCompositeCredentialIsFatalAndNotEchoed(t *testing.T) {
+	cases := []struct {
+		name    string
+		field   string
+		value   string
+		wantErr string
+	}{
+		{name: "fofa missing key", field: "fofaCredential", value: "topsecret", wantErr: "expected email:API-key"},
+		{name: "fofa empty email", field: "fofaCredential", value: ":topsecret", wantErr: "expected non-empty email:API-key"},
+		{name: "fofa empty key", field: "fofaCredential", value: "user@example.com:", wantErr: "expected non-empty email:API-key"},
+		{name: "fofa extra colon", field: "fofaCredential", value: "user@example.com:topsecret:extra", wantErr: "expected email:API-key"},
+		{name: "censys empty org", field: "censysCredential", value: "topsecret:", wantErr: "expected non-empty PAT or PAT:ORG_ID"},
+		{name: "censys empty pat", field: "censysCredential", value: ":topsecret", wantErr: "expected non-empty PAT or PAT:ORG_ID"},
+		{name: "censys extra colon", field: "censysCredential", value: "pat:org:extra", wantErr: "expected PAT or PAT:ORG_ID"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			subArgs := filepath.Join(t.TempDir(), "sub.json")
+			t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+			t.Setenv("HTTPS_PROXY", "")
+
+			_, err := runWithConfig(t, "default", map[string]string{tc.field: tc.value})
+			if err == nil || !strings.Contains(err.Error(), "fatal:") || !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("want fatal %s error, got %v", tc.wantErr, err)
+			}
+			for _, secret := range []string{"topsecret", "user@example.com", "example.com"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("error echoed credential value %q: %v", secret, err)
+				}
+			}
+			if _, statErr := os.Stat(subArgs); !os.IsNotExist(statErr) {
+				t.Errorf("subfinder must not start for an invalid credential")
+			}
+		})
+	}
+}
+
 func TestExecute_BlankProviderFieldsUseDefaultPath(t *testing.T) {
 	subArgs := filepath.Join(t.TempDir(), "sub.json")
 	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
@@ -346,6 +437,8 @@ func TestExecute_BlankProviderFieldsUseDefaultPath(t *testing.T) {
 	cfg := map[string]string{
 		"securitytrailsApiKey": " \n\t ",
 		"githubApiKey":         ",",
+		"fofaCredential":       " , ",
+		"censysCredential":     "\n",
 	}
 	if _, err := runWithConfig(t, "default", cfg); err != nil {
 		t.Fatal(err)
@@ -419,7 +512,7 @@ func TestDefaultSubfinderSources(t *testing.T) {
 	if !slices.IsSorted(defaultSubfinderSources) || len(slices.Compact(slices.Clone(defaultSubfinderSources))) != len(defaultSubfinderSources) {
 		t.Error("defaultSubfinderSources must be sorted and duplicate-free")
 	}
-	for _, source := range []string{"securitytrails", "shodan", "virustotal", "submd"} {
+	for _, source := range []string{"securitytrails", "shodan", "virustotal", "fofa", "censys", "submd"} {
 		if !slices.Contains(defaultSubfinderSources, source) {
 			t.Errorf("%s should be a default source", source)
 		}
