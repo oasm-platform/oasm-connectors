@@ -49,8 +49,11 @@ type Manifest struct {
 	// AgentTool exposes this connector as a callable tool to the OASM AI agent.
 	AgentTool bool `yaml:"agentTool,omitempty" json:"agentTool,omitempty"`
 	// AgentBrowser makes the connector the AI agent's browser (see AgentBrowser).
-	AgentBrowser     *AgentBrowser  `yaml:"agentBrowser,omitempty" json:"agentBrowser,omitempty"`
-	ConfigSchema     map[string]any `yaml:"configSchema,omitempty"    json:"configSchema,omitempty"`
+	AgentBrowser *AgentBrowser  `yaml:"agentBrowser,omitempty" json:"agentBrowser,omitempty"`
+	ConfigSchema map[string]any `yaml:"configSchema,omitempty"    json:"configSchema,omitempty"`
+	// ConfigInband: the connector reads its config from ExecuteJob (SDK
+	// connector.LoadConfig) instead of the container's OASM_CONFIG env.
+	ConfigInband     bool           `yaml:"configInband,omitempty"     json:"configInband,omitempty"`
 	ResourceDefaults map[string]any `yaml:"resourceDefaults,omitempty" json:"resourceDefaults,omitempty"`
 	// Egress is how the container reaches targets: "proxy" (default, omitted)
 	// through the worker egress proxy, or "direct" for raw TCP/UDP probes a

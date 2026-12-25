@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"gopkg.in/yaml.v3"
 )
 
 var (
@@ -46,13 +47,25 @@ func buildFakes(t *testing.T) {
 }
 
 func run(t *testing.T, mode string) ([]connector.Finding, error) {
+	return runWithConfig(t, mode, nil)
+}
+
+func runWithConfig(t *testing.T, mode string, cfg map[string]string) ([]connector.Finding, error) {
 	t.Helper()
 	buildFakes(t)
 	forwarderListen = "127.0.0.1:0"
 	t.Cleanup(func() { forwarderListen = "127.0.0.1:5353" })
 	t.Setenv("FAKE_MODE", mode)
+	ctx := context.Background()
+	if cfg != nil {
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx = connector.WithConfig(ctx, string(raw))
+	}
 	out := make(chan connector.Finding, 64)
-	err := Adapter{}.Execute(context.Background(), map[string]any{"target": "example.com"}, out)
+	err := Adapter{}.Execute(ctx, map[string]any{"target": "example.com"}, out)
 	close(out)
 	var fs []connector.Finding
 	for f := range out {
@@ -192,6 +205,322 @@ func TestExecute_OmitsProxyWhenUnset(t *testing.T) {
 	}
 	if got := readArgs(t, subArgs); slices.Contains(got, "-proxy") {
 		t.Errorf("-proxy must be omitted, got %v", got)
+	}
+}
+
+type pcDump struct {
+	Found   bool   `json:"found"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Mode    int    `json:"mode"`
+	Error   string `json:"error"`
+}
+
+func readPCDump(t *testing.T, path string) pcDump {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d pcDump
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func readProviderConfig(t *testing.T, path string) map[string][]string {
+	t.Helper()
+	d := readPCDump(t, path)
+	if !d.Found || d.Error != "" {
+		t.Fatalf("provider config was not readable at %q: %+v", d.Path, d)
+	}
+	var providers map[string][]string
+	if err := yaml.Unmarshal([]byte(d.Content), &providers); err != nil {
+		t.Fatalf("provider config is not valid YAML: %v\n%s", err, d.Content)
+	}
+	return providers
+}
+
+func flagValue(args []string, flag string) string {
+	for i, arg := range args {
+		if arg == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func TestExecute_UsesProviderConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	subArgs := filepath.Join(dir, "sub.json")
+	pcDumpPath := filepath.Join(dir, "pc.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("FAKE_SUBFINDER_PC_DUMP", pcDumpPath)
+	t.Setenv("HTTPS_PROXY", "")
+
+	cfg := map[string]string{"securitytrailsApiKey": "super-secret-key"}
+	if _, err := runWithConfig(t, "default", cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	args := readArgs(t, subArgs)
+	path := flagValue(args, "-pc")
+	if path == "" {
+		t.Fatalf("subfinder argv has no -pc path: %v", args)
+	}
+	if want := []string{"-duc", "-silent", "-d", "example.com", "-pc", path}; !slices.Equal(args, want) {
+		t.Errorf("subfinder argv = %v, want %v", args, want)
+	}
+	if slices.Contains(args, "-s") {
+		t.Errorf("default provider must not add -s, got %v", args)
+	}
+
+	dump := readPCDump(t, pcDumpPath)
+	if !dump.Found || dump.Error != "" || dump.Path != path {
+		t.Fatalf("provider config was not readable at %q: %+v", path, dump)
+	}
+	var providers map[string][]string
+	if err := yaml.Unmarshal([]byte(dump.Content), &providers); err != nil {
+		t.Fatalf("provider config is not valid YAML: %v\n%s", err, dump.Content)
+	}
+	if want := map[string][]string{"securitytrails": {"super-secret-key"}}; !reflect.DeepEqual(providers, want) {
+		t.Errorf("provider config = %v, want %v", providers, want)
+	}
+	if dump.Mode != 0o600 {
+		t.Errorf("provider config mode = %o, want 600", dump.Mode)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("provider config temp file still exists after Execute: %v", err)
+	}
+}
+
+func TestExecute_GeneratesProviderConfigAndSelectsNonDefaultSources(t *testing.T) {
+	dir := t.TempDir()
+	subArgs := filepath.Join(dir, "sub.json")
+	pcDumpPath := filepath.Join(dir, "pc.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("FAKE_SUBFINDER_PC_DUMP", pcDumpPath)
+	t.Setenv("HTTPS_PROXY", "")
+
+	cfg := map[string]string{
+		"securitytrailsApiKey": "st-1, st-2\nst-3\nst-1",
+		"shodanApiKey":         "shodan-key",
+		"virustotalApiKey":     "vt-key",
+		"githubApiKey":         "gh-key",
+		"netlasApiKey":         "netlas-key",
+	}
+	if _, err := runWithConfig(t, "default", cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	args := readArgs(t, subArgs)
+	path := flagValue(args, "-pc")
+	if path == "" {
+		t.Fatalf("subfinder argv has no -pc path: %v", args)
+	}
+	wantSources := append(slices.Clone(defaultSubfinderSources), "github", "netlas")
+	slices.Sort(wantSources)
+	if got := flagValue(args, "-s"); got != strings.Join(wantSources, ",") {
+		t.Errorf("-s = %q, want defaults plus github and netlas: %q", got, strings.Join(wantSources, ","))
+	}
+	if want := []string{"-duc", "-silent", "-d", "example.com", "-pc", path, "-s", strings.Join(wantSources, ",")}; !slices.Equal(args, want) {
+		t.Errorf("subfinder argv = %v, want %v", args, want)
+	}
+
+	dump := readPCDump(t, pcDumpPath)
+	var providers map[string][]string
+	if err := yaml.Unmarshal([]byte(dump.Content), &providers); err != nil {
+		t.Fatalf("provider config is not valid YAML: %v\n%s", err, dump.Content)
+	}
+	want := map[string][]string{
+		"securitytrails": {"st-1", "st-2", "st-3"},
+		"shodan":         {"shodan-key"},
+		"virustotal":     {"vt-key"},
+		"github":         {"gh-key"},
+		"netlas":         {"netlas-key"},
+	}
+	if !reflect.DeepEqual(providers, want) {
+		t.Errorf("provider config = %v, want %v", providers, want)
+	}
+	if dump.Mode != 0o600 {
+		t.Errorf("provider config mode = %o, want 600", dump.Mode)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("provider config temp file still exists after Execute: %v", err)
+	}
+}
+
+func TestExecute_FofaAndCensysCredentials(t *testing.T) {
+	dir := t.TempDir()
+	subArgs := filepath.Join(dir, "sub.json")
+	pcDumpPath := filepath.Join(dir, "pc.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("FAKE_SUBFINDER_PC_DUMP", pcDumpPath)
+	t.Setenv("HTTPS_PROXY", "")
+
+	cfg := map[string]string{
+		"fofaCredential":   "alice@example.com:secret, bob@example.com:key2\n alice@example.com:secret ",
+		"censysCredential": " pat1 , pat2:org-1\npat1 ",
+	}
+	if _, err := runWithConfig(t, "default", cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	args := readArgs(t, subArgs)
+	path := flagValue(args, "-pc")
+	if path == "" {
+		t.Fatalf("subfinder argv has no -pc path: %v", args)
+	}
+	if want := []string{"-duc", "-silent", "-d", "example.com", "-pc", path}; !slices.Equal(args, want) {
+		t.Errorf("subfinder argv = %v, want %v", args, want)
+	}
+	if slices.Contains(args, "-s") {
+		t.Errorf("fofa and censys are default sources and need no -s, got %v", args)
+	}
+
+	got := readProviderConfig(t, pcDumpPath)
+	want := map[string][]string{
+		"fofa":   {"alice@example.com:secret", "bob@example.com:key2"},
+		"censys": {"pat1", "pat2:org-1"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("provider config = %v, want %v", got, want)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("provider config temp file still exists after Execute: %v", err)
+	}
+}
+
+func TestExecute_InvalidCompositeCredentialIsFatalAndNotEchoed(t *testing.T) {
+	cases := []struct {
+		name    string
+		field   string
+		value   string
+		wantErr string
+	}{
+		{name: "fofa missing key", field: "fofaCredential", value: "topsecret", wantErr: "expected email:API-key"},
+		{name: "fofa empty email", field: "fofaCredential", value: ":topsecret", wantErr: "expected non-empty email:API-key"},
+		{name: "fofa empty key", field: "fofaCredential", value: "user@example.com:", wantErr: "expected non-empty email:API-key"},
+		{name: "fofa extra colon", field: "fofaCredential", value: "user@example.com:topsecret:extra", wantErr: "expected email:API-key"},
+		{name: "censys empty org", field: "censysCredential", value: "topsecret:", wantErr: "expected non-empty PAT or PAT:ORG_ID"},
+		{name: "censys empty pat", field: "censysCredential", value: ":topsecret", wantErr: "expected non-empty PAT or PAT:ORG_ID"},
+		{name: "censys extra colon", field: "censysCredential", value: "pat:org:extra", wantErr: "expected PAT or PAT:ORG_ID"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			subArgs := filepath.Join(t.TempDir(), "sub.json")
+			t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+			t.Setenv("HTTPS_PROXY", "")
+
+			_, err := runWithConfig(t, "default", map[string]string{tc.field: tc.value})
+			if err == nil || !strings.Contains(err.Error(), "fatal:") || !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("want fatal %s error, got %v", tc.wantErr, err)
+			}
+			for _, secret := range []string{"topsecret", "user@example.com", "example.com"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("error echoed credential value %q: %v", secret, err)
+				}
+			}
+			if _, statErr := os.Stat(subArgs); !os.IsNotExist(statErr) {
+				t.Errorf("subfinder must not start for an invalid credential")
+			}
+		})
+	}
+}
+
+func TestExecute_BlankProviderFieldsUseDefaultPath(t *testing.T) {
+	subArgs := filepath.Join(t.TempDir(), "sub.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("HTTPS_PROXY", "")
+
+	cfg := map[string]string{
+		"securitytrailsApiKey": " \n\t ",
+		"githubApiKey":         ",",
+		"fofaCredential":       " , ",
+		"censysCredential":     "\n",
+	}
+	if _, err := runWithConfig(t, "default", cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := readArgs(t, subArgs); !slices.Equal(got, []string{"-duc", "-silent", "-d", "example.com"}) {
+		t.Errorf("blank provider fields must keep default argv, got %v", got)
+	}
+}
+
+func TestExecute_OversizedProviderFieldIsFatalAndNotPassedToTool(t *testing.T) {
+	subArgs := filepath.Join(t.TempDir(), "sub.json")
+	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+	t.Setenv("HTTPS_PROXY", "")
+	secret := strings.Repeat("k", maxAPIKeyFieldBytes+1)
+
+	_, err := runWithConfig(t, "default", map[string]string{"shodanApiKey": secret})
+	if err == nil || !strings.Contains(err.Error(), "fatal:") || !strings.Contains(err.Error(), "shodanApiKey") || strings.Contains(err.Error(), strings.Repeat("k", 32)) {
+		t.Fatalf("want fatal field error without echoing the key, got %v", err)
+	}
+	if _, statErr := os.Stat(subArgs); !os.IsNotExist(statErr) {
+		t.Errorf("subfinder must not start for an oversized provider field")
+	}
+}
+
+func TestManifestConfigSchemaMatchesProviderFields(t *testing.T) {
+	raw, err := os.ReadFile("manifest.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		ConfigInband bool `yaml:"configInband"`
+		ConfigSchema struct {
+			Required   []string `yaml:"required"`
+			Properties map[string]struct {
+				Type      string `yaml:"type"`
+				UIWidget  string `yaml:"ui:widget"`
+				MaxLength int    `yaml:"maxLength"`
+			} `yaml:"properties"`
+		} `yaml:"configSchema"`
+	}
+	if err := yaml.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if !m.ConfigInband {
+		t.Error("manifest must keep configInband: true so keys stay out of the container env")
+	}
+	if len(m.ConfigSchema.Required) != 0 {
+		t.Errorf("provider fields must remain optional; manifest requires %v", m.ConfigSchema.Required)
+	}
+	if len(m.ConfigSchema.Properties) != len(providerKeyFields) {
+		t.Errorf("configSchema has %d properties, adapter maps %d fields", len(m.ConfigSchema.Properties), len(providerKeyFields))
+	}
+	for _, f := range providerKeyFields {
+		p, ok := m.ConfigSchema.Properties[f.field]
+		if !ok {
+			t.Errorf("adapter field %q missing from configSchema", f.field)
+			continue
+		}
+		if p.Type != "string" || p.UIWidget != "password" || p.MaxLength != maxAPIKeyFieldBytes {
+			t.Errorf("%s schema = %+v, want password string maxLength %d", f.field, p, maxAPIKeyFieldBytes)
+		}
+	}
+}
+
+func TestDefaultSubfinderSources(t *testing.T) {
+	// Pinned to subfinder v2.17.0; update both the list and these assertions
+	// together when the Dockerfile's subfinder version changes.
+	if len(defaultSubfinderSources) != 40 {
+		t.Fatalf("defaultSubfinderSources has %d entries, want 40 for subfinder v2.17.0", len(defaultSubfinderSources))
+	}
+	if !slices.IsSorted(defaultSubfinderSources) || len(slices.Compact(slices.Clone(defaultSubfinderSources))) != len(defaultSubfinderSources) {
+		t.Error("defaultSubfinderSources must be sorted and duplicate-free")
+	}
+	for _, source := range []string{"securitytrails", "shodan", "virustotal", "fofa", "censys", "submd"} {
+		if !slices.Contains(defaultSubfinderSources, source) {
+			t.Errorf("%s should be a default source", source)
+		}
+	}
+	for _, source := range []string{"github", "netlas"} {
+		if slices.Contains(defaultSubfinderSources, source) {
+			t.Errorf("%s is not a default source and must be added via -s when keyed", source)
+		}
 	}
 }
 

@@ -1,7 +1,7 @@
 name: Subfinder
 slug: subfinder
-version: 2.17.0
-image: ghcr.io/oasm-platform/connector-subfinder:2.17.0
+version: 2.17.0-1
+image: ghcr.io/oasm-platform/connector-subfinder:2.17.0-1
 author: 'oasm'
 pricingTier: [free]
 homepage: 'https://github.com/projectdiscovery/subfinder'
@@ -28,6 +28,53 @@ capabilities:
       additionalProperties: false
 agentTool: true
 preinstalled: true
+configInband: true
+configSchema:
+  type: object
+  additionalProperties: false
+  properties:
+    securitytrailsApiKey:
+      type: string
+      title: SecurityTrails API key
+      description: 'Optional. Comma-separate multiple keys.'
+      ui:widget: password
+      maxLength: 4096
+    shodanApiKey:
+      type: string
+      title: Shodan API key
+      description: 'Optional. Comma-separate multiple keys.'
+      ui:widget: password
+      maxLength: 4096
+    virustotalApiKey:
+      type: string
+      title: VirusTotal API key
+      description: 'Optional. Comma-separate multiple keys.'
+      ui:widget: password
+      maxLength: 4096
+    fofaCredential:
+      type: string
+      title: 'FOFA credential (email:API key)'
+      description: 'Optional. Subfinder format: email:API key. Comma- or newline-separate multiple credentials.'
+      ui:widget: password
+      maxLength: 4096
+    censysCredential:
+      type: string
+      title: 'Censys credential (PAT[:ORG_ID])'
+      description: 'Optional. Subfinder format: PAT (free) or PAT:ORG_ID (paid). Comma- or newline-separate multiple credentials.'
+      ui:widget: password
+      maxLength: 4096
+    githubApiKey:
+      type: string
+      title: GitHub token
+      description: 'Optional. Comma-separate multiple tokens. Selects the github source.'
+      ui:widget: password
+      maxLength: 4096
+    netlasApiKey:
+      type: string
+      title: Netlas API key
+      description: 'Optional. Comma-separate multiple keys. Selects the netlas source.'
+      ui:widget: password
+      maxLength: 4096
 resourceDefaults:
   cpu: 500m
   memory: 512Mi
