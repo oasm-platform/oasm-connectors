@@ -8,15 +8,15 @@ COPY sdk/ sdk/
 COPY vulnerabilities/dalfox/ vulnerabilities/dalfox/
 RUN cd vulnerabilities/dalfox && CGO_ENABLED=0 GOWORK=off go build -trimpath -o /out/connector .
 
-# Dalfox v3.3.0 from the upstream release, pinned by SHA-256 (the values in the
+# Dalfox v3.4.0 from the upstream release, pinned by SHA-256 (the values in the
 # release's own .sha256 files). The musl build links nothing but the musl
 # loader, so it runs on alpine as-is. Dalfox v3 is Rust and ships no library,
 # so the connector wraps the CLI; there is no Go source to build here.
 FROM alpine:3.24 AS dalfox
 ARG TARGETARCH
-ARG DALFOX_VERSION=3.3.0
-ARG DALFOX_SHA256_AMD64=26e979d0f681d280fcf5121b7e59396c5c495c161ffddf411e4baec9fae8bcb4
-ARG DALFOX_SHA256_ARM64=f63b98296b56f0575df5a4539ce1806f07218100d18d87d8db512648b6c5c6cb
+ARG DALFOX_VERSION=3.4.0
+ARG DALFOX_SHA256_AMD64=3b35b56bb74d4df2fcd40004f3d3997da0fdd1047ec12befa3afc411ff7a35d2
+ARG DALFOX_SHA256_ARM64=18f20a879ea6981b9141c89babd7cc97494c0147c57b7a682537a6c888156666
 RUN set -eux; \
     apk add --no-cache curl; \
     case "${TARGETARCH:-amd64}" in \

@@ -1,7 +1,7 @@
 name: Dalfox
 slug: dalfox
-version: 3.3.0
-image: ghcr.io/oasm-platform/connector-dalfox:3.3.0
+version: 3.4.0
+image: ghcr.io/oasm-platform/connector-dalfox:3.4.0
 author: 'oasm'
 pricingTier: [free]
 homepage: 'https://dalfox.hahwul.com'
