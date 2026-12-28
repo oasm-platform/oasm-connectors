@@ -1,8 +1,8 @@
 name: Obscura
 slug: obscura
 formerSlugs: [screenshot]
-version: 0.2.9
-image: ghcr.io/oasm-platform/connector-obscura:0.2.9
+version: 0.3.0
+image: ghcr.io/oasm-platform/connector-obscura:0.3.0
 author: 'oasm'
 homepage: 'https://obscura.sh'
 pricingTier: [free]

@@ -12,8 +12,9 @@ import (
 	"github.com/coder/websocket"
 )
 
-// cdpConn is a minimal CDP client: one websocket, request/response by id,
-// events dropped. Calls are sequential, so one reader at a time is enough.
+// cdpConn is a minimal CDP client: one websocket, request/response by id.
+// Events are dropped, except by waitLoad. Calls are sequential, so one reader
+// at a time is enough.
 type cdpConn struct {
 	ws     *websocket.Conn
 	mu     sync.Mutex
@@ -93,6 +94,45 @@ func (c *cdpConn) call(ctx context.Context, sessionID, method string, params, ou
 			return nil
 		}
 		return json.Unmarshal(reply.Result, out)
+	}
+}
+
+// errNotLoaded: the document committed but the page never loaded, usually
+// because it hit obscura's navigation deadline. The reason is not reported:
+// Page.navigate had already been answered.
+var errNotLoaded = errors.New("page stopped loading before its load event")
+
+// waitLoad reads events until the navigation Page.navigate just answered for
+// ends: nil once the page's load event has fired, errNotLoaded when the main
+// frame stops loading without it. Call it right after Page.navigate, as every
+// other call drops the events it reads.
+func (c *cdpConn) waitLoad(ctx context.Context, sessionID, frameID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for {
+		_, data, err := c.ws.Read(ctx)
+		if err != nil {
+			return &transportError{fmt.Errorf("waiting for load: %w", err)}
+		}
+		var ev struct {
+			Method    string `json:"method"`
+			SessionID string `json:"sessionId"`
+			Params    struct {
+				FrameID string `json:"frameId"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal(data, &ev); err != nil {
+			return fmt.Errorf("waiting for load: %w", err)
+		}
+		if ev.SessionID != sessionID {
+			continue
+		}
+		switch {
+		case ev.Method == "Page.loadEventFired":
+			return nil
+		case ev.Method == "Page.frameStoppedLoading" && ev.Params.FrameID == frameID:
+			return errNotLoaded
+		}
 	}
 }
 

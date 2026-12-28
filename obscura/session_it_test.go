@@ -17,13 +17,13 @@ import (
 // with Init=false so the adapter is PID 1. The target page sits on a second
 // internal network only the egress joins, so loading it proves the relay.
 //
-//	docker build -f obscura/Dockerfile -t ghcr.io/oasm-platform/connector-obscura:0.2.9 .
+//	docker build -f obscura/Dockerfile -t ghcr.io/oasm-platform/connector-obscura:0.3.0 .
 //	OBSCURA_IT=1 go test -run TestSessionIT -v ./obscura/
 func TestSessionIT(t *testing.T) {
 	if os.Getenv("OBSCURA_IT") != "1" {
 		t.Skip("set OBSCURA_IT=1 (needs Docker and the locally built image)")
 	}
-	image := envOr("OBSCURA_IT_IMAGE", "ghcr.io/oasm-platform/connector-obscura:0.2.9")
+	image := envOr("OBSCURA_IT_IMAGE", "ghcr.io/oasm-platform/connector-obscura:0.3.0")
 	docker(t, "image", "inspect", "--format", "{{.Id}}", image)
 
 	dir := t.TempDir()

@@ -45,8 +45,8 @@ var (
 	// requires it to exceed its 5 min connect timeout; this is what bounds a
 	// render.
 	execTimeout = 55 * time.Second
-	// navTimeout is the client-side cap on Page.navigate: obscura's own 30s
-	// limit plus grace, for a browser that stops answering altogether.
+	// navTimeout is the client-side cap on navigation and load: obscura's own
+	// 30s limit plus grace, for a browser that stops answering altogether.
 	navTimeout = 33 * time.Second
 	// settleTimeout caps the wait after load for a page that never goes
 	// quiet (polling, animations); such a page is captured as it is then.
@@ -242,12 +242,13 @@ func capture(ctx context.Context, c *cdpConn, target string) (shot string, pageE
 		return "", nil, err
 	}
 
-	// Obscura answers Page.navigate once the load event has fired, or with
-	// an error (navigation failure or its 30s deadline). Without waitUntil
-	// raw CDP returns at DOMContentLoaded.
+	// Obscura answers Page.navigate when the document commits, or with an
+	// error when it never does; waitLoad then waits for the load event.
+	// Without waitUntil raw CDP stops loading at DOMContentLoaded.
 	navCtx, cancel := context.WithTimeout(ctx, navTimeout)
 	defer cancel()
 	var nav struct {
+		FrameID   string `json:"frameId"`
 		ErrorText string `json:"errorText"`
 	}
 	if err := c.call(navCtx, s, "Page.navigate", map[string]any{"url": target, "waitUntil": "load"}, &nav); err != nil {
@@ -255,6 +256,9 @@ func capture(ctx context.Context, c *cdpConn, target string) (shot string, pageE
 	}
 	if nav.ErrorText != "" {
 		return "", errors.New(nav.ErrorText), nil
+	}
+	if err := c.waitLoad(navCtx, s, nav.FrameID); err != nil {
+		return "", pageFailure(navCtx, err), nil
 	}
 	if err := settle(ctx, c, s); err != nil {
 		if pe := pageFailure(ctx, err); errors.Is(pe, errBrowserGone) {
@@ -420,7 +424,7 @@ func proxyFailure(target, pageErr string, rl *relay) string {
 
 // ssrfRefused reports obscura's SSRF guard refusing the main document. The
 // guard is on only without the egress proxy (no --allow-private-network).
-// obscura 0.2.9 words it "Request blocked: Access to private/internal IP
+// obscura 0.3.0 words it "Request blocked: Access to private/internal IP
 // address ...", "... localhost domain ...", or, for a name resolving to a
 // private address, "Request blocked: SSRF blocked: ...".
 func ssrfRefused(msg string) bool {

@@ -2,7 +2,7 @@
 # Obscura is pinned by tag and digest. Its image is distroless with the binary
 # at /obscura; re-check testdata/fake-obscura (CDP replies, error texts)
 # when this is bumped.
-FROM h4ckf0r0day/obscura:0.2.9@sha256:75d13c945fd13596575cc26ac256944650834d7dea343a1a0b4f94d2098afe0d AS obscura
+FROM h4ckf0r0day/obscura:0.3.0@sha256:8c6e2fb1af6cf9f87285b84ee2f4d1205e922dc27b5eb81d454136046a326cdd AS obscura
 
 FROM golang:1.27-alpine AS builder
 WORKDIR /src
