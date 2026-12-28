@@ -25,7 +25,7 @@ import (
 
 // fake-obscura mimics `obscura serve`: it writes the ready file and answers
 // the CDP calls the adapter makes on /devtools/browser. Error texts are
-// copied from obscura 0.2.9 (see the task report for the captured originals).
+// copied from obscura 0.3.0 (see the task report for the captured originals).
 func main() {
 	if os.Getenv("FAKE_IS_CHILD") != "" {
 		select {} // a descendant that would outlive obscura
@@ -142,7 +142,38 @@ func (s *server) serve(ctx context.Context, c *websocket.Conn) {
 		if c.Write(ctx, websocket.MessageText, raw) != nil {
 			return
 		}
+		if r.Method == "Page.navigate" && cdpErr == "" {
+			if s.mode == "crash-load" { // OOM-killed while the page loads
+				os.Exit(137)
+			}
+			for _, ev := range s.loadEvents(r.SessionID) {
+				raw, _ := json.Marshal(ev)
+				if c.Write(ctx, websocket.MessageText, raw) != nil {
+					return
+				}
+			}
+		}
 	}
+}
+
+// loadEvents is what follows the Page.navigate reply. Obscura replies when the
+// document commits; the main frame's frameStoppedLoading ends the load, and
+// loadEventFired comes before it only when the page did load. A child frame
+// has its own frameStoppedLoading, which ends nothing. A page that did not load
+// can still be captured, so the client has to notice.
+func (s *server) loadEvents(session string) []map[string]any {
+	event := func(method string, params map[string]any) map[string]any {
+		return map[string]any{"method": method, "sessionId": session, "params": params}
+	}
+	evs := []map[string]any{event("Page.frameStoppedLoading", map[string]any{"frameId": "page-1-frame-1"})}
+	switch s.mode {
+	case "never-loads": // no more events: the client's own deadline applies
+		return evs
+	case "navtimeout-after-commit":
+	default:
+		evs = append(evs, event("Page.loadEventFired", map[string]any{"timestamp": 1}))
+	}
+	return append(evs, event("Page.frameStoppedLoading", map[string]any{"frameId": "page-1"}))
 }
 
 func (s *server) handle(r req) (any, string) {
@@ -166,7 +197,7 @@ func (s *server) handle(r req) (any, string) {
 	case "Page.navigate":
 		var p struct{ URL, WaitUntil string }
 		_ = json.Unmarshal(r.Params, &p)
-		// Without waitUntil obscura returns at DOMContentLoaded; the request
+		// Without waitUntil obscura stops at DOMContentLoaded; the request
 		// tracker must be in place before the page's scripts run.
 		if p.WaitUntil != "load" || !s.preload {
 			return nil, fmt.Sprintf("fake: want waitUntil load after the preload, got %q (preload %t)", p.WaitUntil, s.preload)
@@ -229,7 +260,7 @@ func (s *server) navigate(target string) (any, string) {
 	case "socks":
 		return nil, netErr("error connecting to socks proxy: SOCKS error: credentials not accepted")
 	case "ssrf-ip":
-		// obscura 0.2.9, no --allow-private-network, private IP target.
+		// obscura 0.3.0, no --allow-private-network, private IP target.
 		return nil, "Network error: Request blocked: Access to private/internal IP address 10.0.0.1 is not allowed Local/private network access is blocked by the SSRF guard. For your own local services, start Obscura with --allow-private-network or set OBSCURA_ALLOW_PRIVATE_NETWORK=1."
 	case "ssrf-name":
 		// A name that resolves to a private address.

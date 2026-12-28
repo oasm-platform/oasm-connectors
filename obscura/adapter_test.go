@@ -284,7 +284,7 @@ func TestAdapter_SettleFailureStillCaptures(t *testing.T) {
 
 func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
-	for _, mode := range []string{"navtimeout", "noshot", "badshot", "notjpeg", "dns", "socks-warn-navtimeout"} {
+	for _, mode := range []string{"navtimeout", "navtimeout-after-commit", "noshot", "badshot", "notjpeg", "dns", "socks-warn-navtimeout"} {
 		t.Run(mode, func(t *testing.T) {
 			fs, err := execute(t, "http://a.com", mode)
 			if err != nil {
@@ -296,22 +296,25 @@ func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 		})
 	}
 
-	t.Run("hang", func(t *testing.T) {
-		prev := navTimeout
-		navTimeout = 300 * time.Millisecond
-		t.Cleanup(func() { navTimeout = prev })
-		start := time.Now()
-		fs, err := execute(t, "http://a.com", "hang")
-		if err != nil {
-			t.Fatalf("a page that never loads must not be an error: %v", err)
-		}
-		if el := time.Since(start); el > 5*time.Second {
-			t.Errorf("took %s, the exec deadline was not enforced", el)
-		}
-		if m := payloadOf(t, fs); m["screenshot"] != "" {
-			t.Errorf("payload = %v, want empty screenshot", m)
-		}
-	})
+	// No reply at all, and a reply at commit that no load event follows.
+	for _, mode := range []string{"hang", "never-loads"} {
+		t.Run(mode, func(t *testing.T) {
+			prev := navTimeout
+			navTimeout = 300 * time.Millisecond
+			t.Cleanup(func() { navTimeout = prev })
+			start := time.Now()
+			fs, err := execute(t, "http://a.com", mode)
+			if err != nil {
+				t.Fatalf("a page that never loads must not be an error: %v", err)
+			}
+			if el := time.Since(start); el > 5*time.Second {
+				t.Errorf("took %s, the exec deadline was not enforced", el)
+			}
+			if m := payloadOf(t, fs); m["screenshot"] != "" {
+				t.Errorf("payload = %v, want empty screenshot", m)
+			}
+		})
+	}
 }
 
 // A browser that dies before the screenshot is taken (OOM-killed at the
@@ -319,7 +322,7 @@ func TestAdapter_RenderTimeoutGivesEmptyPayload(t *testing.T) {
 // error that tells the operator what to change, and nothing emitted.
 func TestAdapter_BrowserGoneIsAPlainError(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
-	for _, mode := range []string{"crash", "crash-settle", "crash-capture", "drop-capture"} {
+	for _, mode := range []string{"crash", "crash-load", "crash-settle", "crash-capture", "drop-capture"} {
 		t.Run(mode, func(t *testing.T) {
 			fs, err := execute(t, "http://a.com", mode)
 			if err == nil {
@@ -342,7 +345,7 @@ func TestAdapter_BrowserGoneIsAPlainError(t *testing.T) {
 // Without the egress proxy obscura's SSRF guard stays on and refuses private
 // targets. That is an operator setup problem, not the page's: a plain error
 // saying what to change, instead of a silent empty screenshot. Messages are
-// obscura 0.2.9's, captured on the real binary.
+// obscura 0.3.0's, captured on the real binary.
 func TestAdapter_PrivateTargetWithoutProxyIsAPlainError(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
 	for _, mode := range []string{"ssrf-ip", "ssrf-name", "ssrf-metadata", "ssrf-localhost"} {

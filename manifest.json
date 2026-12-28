@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-25T08:14:38.959427Z",
+  "generatedAt": "2026-12-28T17:26:17.7207568Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -2412,8 +2412,8 @@
       "formerSlugs": [
         "screenshot"
       ],
-      "version": "0.2.9",
-      "image": "ghcr.io/oasm-platform/connector-obscura:0.2.9",
+      "version": "0.3.0",
+      "image": "ghcr.io/oasm-platform/connector-obscura:0.3.0",
       "author": "oasm",
       "pricingTier": [
         "free"
