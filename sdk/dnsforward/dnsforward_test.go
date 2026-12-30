@@ -532,3 +532,28 @@ func TestUDPInflightIsBounded(t *testing.T) {
 		t.Fatalf("upstream saw %d queries, want maxInflight=2", len(dns.ids))
 	}
 }
+
+func TestStatsNoneAnswered(t *testing.T) {
+	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	deadAddr := dead.Addr().String()
+	dead.Close()
+	for name, tc := range map[string]struct {
+		resolvers []string
+		want      bool
+	}{
+		"no resolver reachable": {[]string{deadAddr}, true},
+		"second one answers":    {[]string{deadAddr, fakeDNS(t, 4)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stats Stats
+			addr := start(t, Config{Resolvers: tc.resolvers, Stats: &stats})
+			if stats.NoneAnswered() {
+				t.Error("NoneAnswered before any query")
+			}
+			udpExchange(t, addr, query(1, 0))
+			if got := stats.NoneAnswered(); got != tc.want {
+				t.Errorf("NoneAnswered = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

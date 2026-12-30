@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -49,6 +50,19 @@ type Config struct {
 	// ProxyURL is a socks5/socks5h URL (default from env ALL_PROXY). Empty
 	// means dial the resolvers directly.
 	ProxyURL string
+	// Stats, when set, is updated as queries are served.
+	Stats *Stats
+}
+
+// Stats counts queries, for callers whose tool does not report a DNS outage.
+// Safe for concurrent use.
+type Stats struct{ queries, answered atomic.Uint64 }
+
+// NoneAnswered reports whether there were queries and no resolver answered a
+// single one. Any DNS response is an answer, SERVFAIL included: it proves the
+// resolver is reachable, and a broken zone returns it for every name.
+func (s *Stats) NoneAnswered() bool {
+	return s.queries.Load() > 0 && s.answered.Load() == 0
 }
 
 // Start begins serving and returns the bound address. It stops when ctx ends.
@@ -75,7 +89,10 @@ func Start(ctx context.Context, cfg Config) (string, error) {
 		return "", err
 	}
 
-	f := &forwarder{sem: make(chan struct{}, maxInflight)}
+	if cfg.Stats == nil {
+		cfg.Stats = &Stats{}
+	}
+	f := &forwarder{sem: make(chan struct{}, maxInflight), stats: cfg.Stats}
 	for _, r := range cfg.Resolvers {
 		f.upstreams = append(f.upstreams, &upstream{addr: r, dialer: dialer})
 	}
@@ -144,6 +161,7 @@ func newDialer(proxyURL string) (proxy.ContextDialer, error) {
 type forwarder struct {
 	upstreams []*upstream
 	sem       chan struct{}
+	stats     *Stats
 }
 
 func (f *forwarder) serveUDP(ctx context.Context, pc net.PacketConn) {
@@ -218,8 +236,10 @@ func (f *forwarder) resolve(ctx context.Context, query []byte) []byte {
 	if len(query) < headerLen {
 		return nil
 	}
+	f.stats.queries.Add(1)
 	for _, u := range f.upstreams {
 		if resp, err := u.exchange(ctx, query); err == nil {
+			f.stats.answered.Add(1)
 			return resp
 		}
 	}
