@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
-// fake-dnsx mimics `dnsx -json`: it reads names from stdin and prints one JSON
-// record per resolvable name. Shapes follow dnsx v1.2.3 output. FAKE_MODE
+// fake-dnsx mimics `dnsx -json -raw`: it reads names from stdin and prints one
+// JSON record per resolved name. Shapes follow dnsx v1.2.3 output. FAKE_MODE
 // selects the scenario the adapter tests exercise.
 func main() {
 	if f := os.Getenv("FAKE_DNSX_ARGS_FILE"); f != "" {
@@ -35,16 +36,14 @@ func main() {
 	case "fail":
 		fmt.Fprintln(os.Stderr, "dnsx: boom")
 		os.Exit(1)
+	case "hang":
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
 	case "empty":
 		os.Exit(0)
 	case "garbage":
 		fmt.Println("not json at all")
 		fmt.Println("{")
-		os.Exit(0)
-	case "nxdomain":
-		// dnsx reports the parent zone's SOA on NXDOMAIN; it is not the host's
-		// record set, so the adapter must not emit a finding.
-		fmt.Println(`{"host":"app.example.com","soa":[{"name":"example.com","ns":"ns1.example.com","mailbox":"hostmaster.example.com","serial":1}],"status_code":"NXDOMAIN"}`)
 		os.Exit(0)
 	}
 
@@ -52,14 +51,119 @@ func main() {
 	if len(names) > 0 {
 		target = names[0]
 	}
+	mode := os.Getenv("FAKE_MODE")
+	parent := "example.com"
+	if i := strings.Index(target, "."); i >= 0 {
+		parent = target[i+1:]
+	}
 
-	// Noise around the answer that must never become findings: unrelated and
+	type soa struct {
+		Name    string `json:"name,omitempty"`
+		NS      string `json:"ns,omitempty"`
+		Mailbox string `json:"mailbox,omitempty"`
+		Serial  int    `json:"serial,omitempty"`
+	}
+	type line struct {
+		Host       string   `json:"host"`
+		TTL        int      `json:"ttl,omitempty"`
+		Resolver   []string `json:"resolver,omitempty"`
+		A          []string `json:"a,omitempty"`
+		AAAA       []string `json:"aaaa,omitempty"`
+		CNAME      []string `json:"cname,omitempty"`
+		MX         []string `json:"mx,omitempty"`
+		NS         []string `json:"ns,omitempty"`
+		TXT        []string `json:"txt,omitempty"`
+		SOA        []soa    `json:"soa,omitempty"`
+		Raw        string   `json:"raw,omitempty"`
+		StatusCode string   `json:"status_code,omitempty"`
+	}
+	printLine := func(v line) {
+		raw, _ := json.Marshal(v)
+		fmt.Println(string(raw))
+	}
+
+	// rawBlock mirrors the first two lines of miekg/dns Msg.String() that
+	// dnsx -raw concatenates once per response: the status line and the
+	// question section (with dnsx's leading space before the qtype).
+	rawBlock := func(status, qtype string) string {
+		return fmt.Sprintf(";; opcode: QUERY, status: %s, id: 1\n;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0\n\n;; QUESTION SECTION:\n;%s.\tIN\t %s\n", status, target, qtype)
+	}
+	rawWith := func(statusFor func(qtype string) string) string {
+		var b strings.Builder
+		for _, qtype := range []string{"A", "AAAA", "CNAME", "MX", "NS", "SOA", "TXT"} {
+			b.WriteString(rawBlock(statusFor(qtype), qtype))
+		}
+		return b.String()
+	}
+
+	if mode == "nxdomain" {
+		printLine(line{
+			Host: target,
+			SOA: []soa{{
+				Name: parent, NS: "ns1.example.com", Mailbox: "hostmaster.example.com", Serial: 1,
+			}},
+			Raw:        rawWith(func(string) string { return "NXDOMAIN" }),
+			StatusCode: "NXDOMAIN",
+		})
+		return
+	}
+	if mode == "servfail" {
+		printLine(line{
+			Host:       target,
+			Raw:        rawWith(func(string) string { return "SERVFAIL" }),
+			StatusCode: "SERVFAIL",
+		})
+		return
+	}
+	if mode == "partial" {
+		// A succeeds, NS fails; the overall status_code is only the last one.
+		printLine(line{
+			Host: target,
+			A:    []string{"93.184.216.34"},
+			Raw: rawWith(func(qtype string) string {
+				if qtype == "NS" {
+					return "SERVFAIL"
+				}
+				return "NOERROR"
+			}),
+			StatusCode: "SERVFAIL",
+		})
+		return
+	}
+	if mode == "partial-a" {
+		// Only A fails; every other type answers, so there are no A records.
+		printLine(line{
+			Host: target,
+			Raw: rawWith(func(qtype string) string {
+				if qtype == "A" {
+					return "SERVFAIL"
+				}
+				return "NOERROR"
+			}),
+			StatusCode: "NOERROR",
+		})
+		return
+	}
+	if mode == "soaonly" {
+		// A host that exists (NOERROR) but has only the parent zone's SOA.
+		printLine(line{
+			Host: target,
+			SOA: []soa{{
+				Name: parent, NS: "ns1.example.com", Mailbox: "hostmaster.example.com", Serial: 1,
+			}},
+			Raw:        rawWith(func(string) string { return "NOERROR" }),
+			StatusCode: "NOERROR",
+		})
+		return
+	}
+
+	// Default: all seven types answer NOERROR with the full record set.
+	// Noise around the answer must never become findings: unrelated and
 	// lookalike hosts, a malformed line, and a JSON object without a host.
 	fmt.Println(`{"host":"other.example.com","a":["198.51.100.7"],"status_code":"NOERROR"}`)
 	fmt.Println(`{"host":"app.example.com.evil.test","a":["198.51.100.8"],"status_code":"NOERROR"}`)
 	fmt.Println("not json at all")
 	fmt.Println(`{}`)
-
 	for _, n := range names {
 		if n != target {
 			continue
@@ -67,7 +171,23 @@ func main() {
 		// Echo the queried name with different case and a root dot: the
 		// adapter must still emit the lowercase target without the dot.
 		// "a" is duplicated to prove record values are de-duplicated.
-		fmt.Printf(`{"host":%q,"ttl":300,"resolver":["127.0.0.1:5353"],"a":["93.184.216.34","93.184.216.34"],"aaaa":["2606:2800:21f:cb07:6820:80da:af6b:8b2c"],"cname":["example.com"],"mx":["mail.example.com"],"soa":[{"name":%q,"ns":"ns1.example.com","mailbox":"hostmaster.example.com","serial":1},{"name":%q,"ns":"ns2.example.com","mailbox":"hostmaster.example.com","serial":2}],"ns":["ns1.example.com","ns2.example.com"],"txt":["v=spf1 -all"],"status_code":"NOERROR","timestamp":"2026-12-15T15:21:35+09:00"}`+"\n", strings.ToUpper(n)+".", target, target)
+		printLine(line{
+			Host:     strings.ToUpper(n) + ".",
+			TTL:      300,
+			Resolver: []string{"127.0.0.1:5353"},
+			A:        []string{"93.184.216.34", "93.184.216.34"},
+			AAAA:     []string{"2606:2800:21f:cb07:6820:80da:af6b:8b2c"},
+			CNAME:    []string{"example.com"},
+			MX:       []string{"mail.example.com"},
+			SOA: []soa{
+				{Name: target, NS: "ns1.example.com", Mailbox: "hostmaster.example.com", Serial: 1},
+				{Name: target, NS: "ns2.example.com", Mailbox: "hostmaster.example.com", Serial: 2},
+			},
+			NS:         []string{"ns1.example.com", "ns2.example.com"},
+			TXT:        []string{"v=spf1 -all"},
+			Raw:        rawWith(func(string) string { return "NOERROR" }),
+			StatusCode: "NOERROR",
+		})
 	}
 	fmt.Println(`{"host":"another.example.net","aaaa":["2001:db8::1"],"status_code":"NOERROR"}`)
 }

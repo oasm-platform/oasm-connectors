@@ -81,33 +81,17 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return fmt.Errorf("dnsx: start: %w", err)
 	}
 
-	seen := false
+	var targetResult *dnsxResult
 	scanErr := scanDnsx(stdout, func(res dnsxResult) error {
-		// Only the requested host may produce a finding; dnsx echoes the input,
-		// but any unrelated line is ignored. A negative response (e.g. NXDOMAIN
-		// arriving with the parent zone's SOA) is not the target's record set.
-		if res.Host != target || negative(res.StatusCode) || len(res.Records) == 0 || seen {
-			return nil
+		// Only the requested host may produce a finding; dnsx echoes the
+		// input, but any unrelated line is ignored. Validation happens once
+		// the process has finished so a failed/partial set can never be
+		// emitted before its statuses are checked.
+		if res.Host == target && targetResult == nil {
+			resultCopy := res
+			targetResult = &resultCopy
 		}
-		seen = true
-		data, err := json.Marshal(hostnameData{Value: target, DNSRecords: res.Records})
-		if err != nil {
-			return err
-		}
-		f := connector.Finding{
-			Name:      target,
-			Severity:  "info",
-			Host:      target,
-			Tags:      []string{"subdomain"},
-			Data:      string(data),
-			Timestamp: time.Now(),
-		}
-		select {
-		case <-runCtx.Done():
-			return runCtx.Err()
-		case out <- f:
-			return nil
-		}
+		return nil
 	})
 
 	if scanErr != nil {
@@ -122,7 +106,34 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	if waitErr != nil {
 		return exitError(target, waitErr, stderr.String())
 	}
-	return nil
+	if targetResult == nil {
+		return fmt.Errorf("retryable: dnsx: no DNS response for %s", target)
+	}
+	records, negative, err := evaluateResolution(*targetResult)
+	if err != nil {
+		return err
+	}
+	if negative {
+		return nil
+	}
+	data, err := json.Marshal(hostnameData{Value: target, DNSRecords: records})
+	if err != nil {
+		return err
+	}
+	f := connector.Finding{
+		Name:      target,
+		Severity:  "info",
+		Host:      target,
+		Tags:      []string{"subdomain"},
+		Data:      string(data),
+		Timestamp: time.Now(),
+	}
+	select {
+	case <-runCtx.Done():
+		return ctxOrWrap(ctx, runCtx, nil)
+	case out <- f:
+		return nil
+	}
 }
 
 // scanDnsx reads dnsx -json output and calls emit for every JSON line that
@@ -156,7 +167,7 @@ func ctxOrWrap(ctx, runCtx context.Context, err error) error {
 		return ctx.Err()
 	}
 	if runCtx.Err() == context.DeadlineExceeded {
-		return fmt.Errorf("dnsx: timed out after %s", hardTimeout)
+		return fmt.Errorf("retryable: dnsx: timed out after %s", hardTimeout)
 	}
 	if err != nil {
 		return fmt.Errorf("retryable: dnsx: reading output: %v", err)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 )
@@ -122,21 +124,39 @@ func TestExecute_EmitsOneNormalizedFinding(t *testing.T) {
 	if err := json.Unmarshal(raw, &args); err != nil {
 		t.Fatal(err)
 	}
-	wantFlags := []string{"-duc", "-silent", "-json", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-r"}
+	wantFlags := []string{"-duc", "-silent", "-json", "-raw", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-r"}
 	if len(args) != len(wantFlags)+1 || !slices.Equal(args[:len(wantFlags)], wantFlags) || !strings.HasPrefix(args[len(args)-1], "127.0.0.1:") {
 		t.Errorf("dnsx argv = %v, want %v plus a 127.0.0.1 forwarder address", args, wantFlags)
 	}
 }
 
-func TestExecute_NoFindingsForNegativeOrMalformedOutput(t *testing.T) {
-	for _, mode := range []string{"nxdomain", "garbage", "empty"} {
-		t.Run(mode, func(t *testing.T) {
-			fs, err := run(t, mode, map[string]any{"target": "app.example.com"})
-			if err != nil {
-				t.Fatalf("want a clean negative result, got error: %v", err)
+func TestExecute_NXDomainIsClean(t *testing.T) {
+	fs, err := run(t, "nxdomain", map[string]any{"target": "app.example.com"})
+	if err != nil {
+		t.Fatalf("want a clean NXDOMAIN result, got error: %v", err)
+	}
+	if len(fs) != 0 {
+		t.Fatalf("want no findings, got %d: %+v", len(fs), fs)
+	}
+}
+
+func TestExecute_UnusableOrPartialOutputIsRetryable(t *testing.T) {
+	cases := []struct{ mode, want string }{
+		{"garbage", "no DNS response"},
+		{"empty", "no DNS response"},
+		{"servfail", "DNS lookup failed"},
+		{"partial", "NS (SERVFAIL)"},
+		{"partial-a", "A (SERVFAIL)"},
+		{"soaonly", "no usable DNS records"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode, func(t *testing.T) {
+			fs, err := run(t, tc.mode, map[string]any{"target": "app.example.com"})
+			if err == nil || !strings.Contains(err.Error(), "retryable:") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want retryable containing %q", err, tc.want)
 			}
 			if len(fs) != 0 {
-				t.Fatalf("want no findings, got %d: %+v", len(fs), fs)
+				t.Fatalf("want no findings on failure, got %d: %+v", len(fs), fs)
 			}
 		})
 	}
@@ -152,10 +172,60 @@ func TestExecute_DnsxFailureReturnsError(t *testing.T) {
 	}
 }
 
+func TestExecute_CancelKillsHungDnsx(t *testing.T) {
+	t.Setenv("DNSX_BIN", buildFake(t))
+	t.Setenv("FAKE_MODE", "hang")
+	forwarderListen = "127.0.0.1:0"
+	t.Cleanup(func() { forwarderListen = "127.0.0.1:5353" })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		out := make(chan connector.Finding, 8)
+		err := Adapter{}.Execute(ctx, map[string]any{"target": "app.example.com"}, out)
+		close(out)
+		done <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("want context.Canceled, got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Execute did not return after cancel")
+	}
+}
+
+func TestParseRawStatusesReadsQuestionTypes(t *testing.T) {
+	raw := ";; opcode: QUERY, status: NOERROR, id: 1\n" +
+		";; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0\n\n" +
+		";; QUESTION SECTION:\n;app.example.com.\tIN\t A\n" +
+		";; opcode: QUERY, status: SERVFAIL, id: 1\n" +
+		";; QUESTION SECTION:\n;app.example.com.\tIN\t NS\n"
+	got := parseRawStatuses(raw)
+	if !reflect.DeepEqual(got, map[string][]string{"A": {"NOERROR"}, "NS": {"SERVFAIL"}}) {
+		t.Fatalf("statuses = %v", got)
+	}
+}
+
+func TestParseDnsxLineDropsParentZoneSOA(t *testing.T) {
+	line := `{"host":"app.example.com","a":["93.184.216.34"],"soa":[{"name":"example.com","ns":"ns.parent.example.com","mailbox":"hostmaster.example.com"},{"name":"app.example.com","ns":"ns1.example.com","mailbox":"hostmaster.example.com"}]}`
+	res, err := parseDnsxLine([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Records["SOA"]; !reflect.DeepEqual(got, []string{"ns1.example.com", "hostmaster.example.com"}) {
+		t.Fatalf("SOA records = %v, want only the target-owned SOA", got)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	for _, in := range []map[string]any{
 		{"target": "app.example.com"},
 		{"target": "https://App.Example.com./path"},
+		{"target": "app.example.com."},
 	} {
 		if err := (Adapter{}).Validate(context.Background(), in); err != nil {
 			t.Errorf("valid input %v rejected: %v", in, err)
@@ -167,6 +237,8 @@ func TestValidate(t *testing.T) {
 		{"target": "*.example.com"},
 		{"target": "10.0.0.0/24"},
 		{"target": "a.example.com,b.example.com"},
+		{"target": "AS64500."},
+		{"target": "AS-1"},
 	} {
 		if err := (Adapter{}).Validate(context.Background(), in); err == nil {
 			t.Errorf("invalid input %v accepted", in)

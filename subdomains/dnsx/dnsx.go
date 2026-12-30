@@ -2,14 +2,24 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
-// dnsxLine is the subset of a `dnsx -json` record this connector reads. SOA is
-// an array of objects in dnsx v1.2.3; every other type is a string array.
+// queriedTypes is the full record-type set requested by buildDnsxArgs. A
+// finding is emitted only when every one of these queries has a usable
+// response; a partial set must not be stored over previously good records.
+var queriedTypes = []string{"A", "AAAA", "CNAME", "MX", "NS", "SOA", "TXT"}
+
+// dnsxLine is the subset of a `dnsx -json -raw` record this connector reads.
+// SOA is an array of objects in dnsx v1.2.3; every other type is a string
+// array. Raw holds the text of every response, including failed attempts,
+// which is how per-question-type status is recovered (status_code only
+// reflects the last response, and dnsx queries NS last).
 type dnsxLine struct {
 	Host       string    `json:"host"`
 	StatusCode string    `json:"status_code"`
+	Raw        string    `json:"raw"`
 	A          []string  `json:"a"`
 	AAAA       []string  `json:"aaaa"`
 	CNAME      []string  `json:"cname"`
@@ -20,15 +30,18 @@ type dnsxLine struct {
 }
 
 type soaItem struct {
+	Name    string `json:"name"`
 	NS      string `json:"ns"`
 	Mailbox string `json:"mailbox"`
 }
 
-// dnsxResult is one parsed output line: the normalized host, the response
-// status dnsx reported, and the records that belong to the host.
+// dnsxResult is one parsed output line: the normalized host, the last
+// response status, the raw response text and the records that belong to the
+// host.
 type dnsxResult struct {
 	Host       string
 	StatusCode string
+	Raw        string
 	Records    map[string][]string
 }
 
@@ -45,29 +58,147 @@ func normalizeName(name string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
 }
 
-// negative reports whether dnsx labelled the response as a failed lookup. dnsx
-// still prints the parent zone's SOA for NXDOMAIN; that SOA does not belong to
-// the target, so the adapter treats the whole line as a negative answer.
-func negative(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "", "NOERROR":
-		return false
-	default:
-		return true
+// parseRawStatuses recovers the response status for every question type from
+// dnsx's -raw text. A raw response looks like:
+//
+//	;; opcode: QUERY, status: NOERROR, id: 123
+//	;; flags: qr rd ra; ...
+//	...
+//	;; QUESTION SECTION:
+//	;app.example.com.	IN	 A
+//
+// Responses are concatenated without a blank separator, and a failed type may
+// have several responses (retries). We keep every status seen per qtype.
+func parseRawStatuses(raw string) map[string][]string {
+	statuses := map[string][]string{}
+	status := ""
+	inQuestion := false
+	for _, rawLine := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if strings.HasPrefix(line, ";; opcode: QUERY, status: ") {
+			rest := strings.TrimPrefix(line, ";; opcode: QUERY, status: ")
+			if comma := strings.Index(rest, ","); comma >= 0 {
+				rest = rest[:comma]
+			}
+			status = strings.ToUpper(strings.TrimSpace(rest))
+			inQuestion = false
+			continue
+		}
+		if strings.HasPrefix(line, ";; QUESTION SECTION:") {
+			inQuestion = true
+			continue
+		}
+		if !inQuestion {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, ";") {
+			inQuestion = false
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) < 3 {
+			inQuestion = false
+			continue
+		}
+		qtype := strings.ToUpper(fields[len(fields)-1])
+		if status != "" {
+			statuses[qtype] = append(statuses[qtype], status)
+		}
+		inQuestion = false
 	}
+	return statuses
 }
 
-// parseDnsxLine turns one JSON line into the normalized host, its status, and
-// the record map (uppercase type keys, only types that have records). SOA is
-// flattened the same way subfinder flattens it: each SOA record contributes its
-// primary NS, then its mailbox. Values are de-duplicated per type, order kept.
+// evaluateResolution decides whether one parsed dnsx line is a clean NXDOMAIN
+// negative, a usable record set, or a retryable failure. It never emits a
+// partial record set: if any requested type has no NOERROR/NXDOMAIN response,
+// or the host exists without usable records, the whole lookup is retryable.
+func evaluateResolution(res dnsxResult) (map[string][]string, bool, error) {
+	statuses := parseRawStatuses(res.Raw)
+	failed := make([]string, 0, len(queriedTypes))
+	noError := 0
+	nxdomain := 0
+	for _, typ := range queriedTypes {
+		seen := statuses[typ]
+		if len(seen) == 0 {
+			failed = append(failed, typ+" (no response)")
+			continue
+		}
+		hasNoError, hasNXDomain := false, false
+		for _, status := range seen {
+			switch status {
+			case "NOERROR":
+				hasNoError = true
+			case "NXDOMAIN":
+				hasNXDomain = true
+			}
+		}
+		if !hasNoError && !hasNXDomain {
+			failed = append(failed, fmt.Sprintf("%s (%s)", typ, strings.Join(seen, ",")))
+			continue
+		}
+		if hasNoError {
+			noError++
+		} else if hasNXDomain {
+			nxdomain++
+		}
+	}
+	if len(failed) > 0 {
+		return nil, false, fmt.Errorf(
+			"retryable: dnsx: DNS lookup failed for %s: %s",
+			res.Host,
+			strings.Join(failed, "; "),
+		)
+	}
+	if noError == 0 {
+		// Every requested type answered NXDOMAIN: the name does not exist.
+		return nil, true, nil
+	}
+	if nxdomain > 0 {
+		return nil, false, fmt.Errorf(
+			"retryable: dnsx: inconsistent DNS status for %s",
+			res.Host,
+		)
+	}
+	usable := false
+	for typ, values := range res.Records {
+		if typ != "SOA" && len(values) > 0 {
+			usable = true
+			break
+		}
+	}
+	if !usable {
+		return nil, false, fmt.Errorf(
+			"retryable: dnsx: no usable DNS records for %s",
+			res.Host,
+		)
+	}
+	return res.Records, false, nil
+}
+
+// parseDnsxLine turns one JSON line into the normalized host, its status,
+// raw responses and record map (uppercase type keys, only types that have
+// records). SOA is flattened the same way subfinder flattens it: each SOA
+// record contributes its primary NS, then its mailbox. A parent-zone SOA that
+// dnsx parsed from the authority section is dropped; only a SOA whose owner
+// name is the target itself belongs to the host. Values are de-duplicated per
+// type, order kept.
 func parseDnsxLine(line []byte) (dnsxResult, error) {
 	var l dnsxLine
 	if err := json.Unmarshal(line, &l); err != nil {
 		return dnsxResult{}, err
 	}
+	host := normalizeName(l.Host)
 	var soa []string
 	for _, s := range l.SOA {
+		name := normalizeName(s.Name)
+		if name != "" && name != host {
+			continue
+		}
 		soa = append(soa, s.NS, s.Mailbox)
 	}
 	records := map[string][]string{}
@@ -79,8 +210,9 @@ func parseDnsxLine(line []byte) (dnsxResult, error) {
 		}
 	}
 	return dnsxResult{
-		Host:       normalizeName(l.Host),
+		Host:       host,
 		StatusCode: l.StatusCode,
+		Raw:        l.Raw,
 		Records:    records,
 	}, nil
 }
@@ -99,8 +231,9 @@ func dedupe(in []string) []string {
 }
 
 // buildDnsxArgs makes dnsx query only the explicitly requested record types
-// against the local forwarder; -duc disables the update check and -silent
-// keeps the JSON stream clean.
+// against the local forwarder. -raw is required for per-type status validation
+// (status_code alone is the last response's status); -duc disables the update
+// check and -silent keeps the JSON stream clean.
 func buildDnsxArgs(resolver string) []string {
-	return []string{"-duc", "-silent", "-json", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-r", resolver}
+	return []string{"-duc", "-silent", "-json", "-raw", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-r", resolver}
 }
