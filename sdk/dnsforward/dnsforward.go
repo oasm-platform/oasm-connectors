@@ -60,23 +60,24 @@ type Config struct {
 	Stats *Stats
 }
 
-// Stats counts the queries that got no answer, for callers whose tool does not
+// Stats records whether a query got no answer, for callers whose tool does not
 // report a DNS outage. One Stats belongs to one Start.
 type Stats struct {
-	unanswered atomic.Uint64
-	ask        func(ctx context.Context, query []byte) []byte
+	lost atomic.Pointer[atomic.Bool] // replaced by Reset
+	ask  func(ctx context.Context, query []byte) []byte
 }
 
-// Reset starts the count over, for a forwarder that outlives a job.
+// Reset starts over, for a forwarder that outlives a job. Queries still open
+// from before do not count any more.
 func (s *Stats) Reset() {
-	s.unanswered.Store(0)
+	s.lost.Store(new(atomic.Bool))
 }
 
 // Outage reports whether lookups were lost and no resolver can be reached now.
 // Any DNS response is an answer, SERVFAIL included. Lost lookups alone are no
 // outage: a zone whose own servers time out loses them too.
 func (s *Stats) Outage(ctx context.Context) bool {
-	return s.unanswered.Load() > 0 && s.ask(ctx, rootQuery) == nil
+	return s.lost.Load().Load() && s.ask(ctx, rootQuery) == nil
 }
 
 // rootQuery asks for the root's NS records, which every resolver knows.
@@ -114,6 +115,7 @@ func Start(ctx context.Context, cfg Config) (string, error) {
 		f.upstreams = append(f.upstreams, &upstream{addr: r, dialer: dialer})
 	}
 	cfg.Stats.ask = f.ask
+	cfg.Stats.Reset()
 	go func() {
 		<-ctx.Done()
 		_ = pc.Close()
@@ -254,10 +256,11 @@ func (f *forwarder) resolve(ctx context.Context, query []byte) []byte {
 	if len(query) < headerLen {
 		return nil
 	}
+	lost := f.stats.lost.Load()
 	if resp := f.ask(ctx, query); resp != nil {
 		return resp
 	}
-	f.stats.unanswered.Add(1)
+	lost.Store(true)
 	return servfail(query)
 }
 

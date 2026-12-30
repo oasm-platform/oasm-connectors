@@ -670,3 +670,34 @@ func TestStatsOutage(t *testing.T) {
 		})
 	}
 }
+
+// A lookup left over from a cancelled job must not count against the next one.
+func TestStatsResetForgetsOpenLookups(t *testing.T) {
+	var stats Stats
+	asked := make(chan struct{}, 1)
+	addr := start(t, Config{Stats: &stats, Resolvers: []string{serveDNS(t, func(c net.Conn) {
+		if _, err := readFrame(c); err == nil {
+			asked <- struct{}{}
+			time.Sleep(200 * time.Millisecond) // then drops the conn
+		}
+	})}})
+	done := make(chan struct{})
+	go func() { defer close(done); udpExchange(t, addr, query(1, 0)) }()
+	<-asked
+	stats.Reset()
+	<-done
+	if stats.Outage(context.Background()) {
+		t.Error("a lookup from before Reset was counted")
+	}
+}
+
+func serveDNS(t *testing.T, handle func(net.Conn)) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	serveConns(t, ln, handle)
+	return ln.Addr().String()
+}
