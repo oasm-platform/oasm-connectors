@@ -701,3 +701,20 @@ func serveDNS(t *testing.T, handle func(net.Conn)) string {
 	serveConns(t, ln, handle)
 	return ln.Addr().String()
 }
+
+// A resolver that is gone must not slow down every name that does not exist:
+// subfinder looks up thousands of them.
+func TestDeadFirstResolverIsNotWaitedFor(t *testing.T) {
+	addr := start(t, Config{Resolvers: []string{silentDNS(t), rcodeDNS(t, 3, 0)}})
+	var wg sync.WaitGroup
+	for range deadAfter {
+		wg.Go(func() { udpExchange(t, addr, query(1, 0)) })
+	}
+	wg.Wait()
+	time.Sleep(attemptTimeout) // until the first resolver's exchanges failed
+	begin := time.Now()
+	udpExchange(t, addr, query(1, 0))
+	if took := time.Since(begin); took > 2*hedgeDelay {
+		t.Errorf("answer took %s", took)
+	}
+}

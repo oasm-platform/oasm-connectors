@@ -39,10 +39,13 @@ const (
 	hedgeDelay = 300 * time.Millisecond
 	// negativeWait is a multiple of hedgeDelay, and below nuclei's 1 s.
 	negativeWait = 3 * hedgeDelay
-	headerLen    = 12
-	maxMsg       = 65535
-	tcBit        = 0x02 // TC flag, in the first flags byte
-	typeOPT      = 41
+	// deadAfter failures in a row, a resolver is still asked but no longer
+	// waited for.
+	deadAfter = 10
+	headerLen = 12
+	maxMsg    = 65535
+	tcBit     = 0x02 // TC flag, in the first flags byte
+	typeOPT   = 41
 )
 
 // Config configures Start. Zero values fall back to the documented defaults.
@@ -284,7 +287,12 @@ func (f *forwarder) ask(ctx context.Context, query []byte) []byte {
 			i := next
 			next++
 			go func() {
-				resp, _ := f.upstreams[i].exchange(ctx, query)
+				resp, err := f.upstreams[i].exchange(ctx, query)
+				if err != nil {
+					f.upstreams[i].failed.Add(1)
+				} else {
+					f.upstreams[i].failed.Store(0)
+				}
 				answers <- answer{i, resp}
 			}()
 		}
@@ -297,8 +305,8 @@ func (f *forwarder) ask(ctx context.Context, query []byte) []byte {
 		case <-hedge.C:
 		}
 		late := time.Since(begin) >= negativeWait
-		for _, a := range got {
-			if a == nil && !late {
+		for i, a := range got {
+			if a == nil && !late && f.upstreams[i].failed.Load() < deadAfter {
 				break // still due
 			}
 			if a != nil && a.resp != nil {
