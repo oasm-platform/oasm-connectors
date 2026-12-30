@@ -510,11 +510,7 @@ func (r *Runtime) handleExecute(ctx context.Context, stream pb.ConnectorService_
 		if len(batch) == 0 {
 			return true
 		}
-		err := r.sendStreamMsg(execCtx, stream, &pb.ConnectorMessage{
-			Message: &pb.ConnectorMessage_Result{
-				Result: &pb.Result{ExecutionId: exec.ExecutionId, Findings: batch},
-			},
-		})
+		err := r.sendStreamMsg(execCtx, stream, resultMessage(exec.ExecutionId, batch...))
 		sent := len(batch)
 		batch, batchBytes = nil, 0
 		if err != nil {
@@ -562,6 +558,18 @@ stream:
 				cancel()
 				break stream
 			}
+			pf := toProtoFinding(f)
+			size := proto.Size(pf)
+			// grpc ends the whole stream when it refuses a message, so a finding
+			// that does not fit in one, even alone, must not reach Send. Only one
+			// above the batch cap can be that large.
+			if size > maxBatchBytes && proto.Size(resultMessage(exec.ExecutionId, pf)) > transport.MaxMessageBytes {
+				invalidErr = fmt.Errorf("fatal: finding %d %q is too large: %d bytes, a message holds %d", seen, logging.Truncate(f.Name, 100), size, transport.MaxMessageBytes)
+				execLog.Errorf("oversize finding dropped: %v", invalidErr)
+				flush()
+				cancel()
+				break stream
+			}
 			seen++
 			if firstFinding == "" {
 				firstFinding = renderFinding(f)
@@ -570,8 +578,6 @@ stream:
 			if len(preview) < findingPreviewLimit {
 				preview = append(preview, renderFinding(f))
 			}
-			pf := toProtoFinding(f)
-			size := proto.Size(pf)
 			if len(batch) > 0 && batchBytes+size > maxBatchBytes && !flush() {
 				break stream
 			}
@@ -658,6 +664,12 @@ stream:
 	}
 
 	return stuckErr
+}
+
+func resultMessage(execID string, findings ...*pb.Finding) *pb.ConnectorMessage {
+	return &pb.ConnectorMessage{Message: &pb.ConnectorMessage_Result{
+		Result: &pb.Result{ExecutionId: execID, Findings: findings},
+	}}
 }
 
 // toProtoFinding maps a connector.Finding onto its wire representation. A

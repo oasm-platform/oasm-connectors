@@ -70,7 +70,7 @@ Key properties:
 - **One execution at a time per stream.** `Runtime` gates executions so per-job process state (restored config, working directory, tool globals) is never raced.
 - **Container reuse (warm pool).** After `Done` the process stays alive for the next `ExecuteJob`, so adapters must tolerate being executed more than once in one process.
 - **Cancellation is a protocol message.** `Cancel` aborts the running execution's context; the adapter is expected to return promptly, and the SDK bounds the wait: an adapter still running 30 s later is reported on `Done` as a retryable error, and the process then exits non-zero instead of serving another job.
-- **No silent drops.** Every `Finding` is validated before transport. An invalid one stops the stream, cancels the execution, and is reported on `Done` as a fatal error.
+- **No silent drops.** Every `Finding` is validated before transport. An invalid one, or one that does not fit in a 16 MiB message, stops the stream, cancels the execution, and is reported on `Done` as a fatal error.
 - **Panics are contained.** A panicking adapter is recovered and reported as a retryable error; the process survives to serve the next job.
 
 ## Repository layout
