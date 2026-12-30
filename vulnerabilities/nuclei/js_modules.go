@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/projectdiscovery/goja"
 	"github.com/projectdiscovery/goja_nodejs/require"
 	"github.com/projectdiscovery/nuclei/v3/pkg/js/gojs"
+	"github.com/projectdiscovery/nuclei/v3/pkg/js/libs/oracle"
 	"github.com/projectdiscovery/nuclei/v3/pkg/js/libs/postgres"
 	jsutils "github.com/projectdiscovery/nuclei/v3/pkg/js/utils"
 	"github.com/projectdiscovery/nuclei/v3/pkg/js/utils/pgwrap"
@@ -23,6 +26,12 @@ import (
 func init() {
 	require.RegisterNativeModule("nuclei/postgres", func(_ *goja.Runtime, module *goja.Object) {
 		_ = module.Get("exports").(*goja.Object).Set("PGClient", gojs.GetClassConstructor(&pgClient{}))
+	})
+	require.RegisterNativeModule("nuclei/oracle", func(_ *goja.Runtime, module *goja.Object) {
+		exports := module.Get("exports").(*goja.Object)
+		_ = exports.Set("OracleClient", gojs.GetClassConstructor(&oracleClient{}))
+		_ = exports.Set("IsOracleResponse", gojs.GetClassConstructor(&oracle.IsOracleResponse{}))
+		_ = exports.Set("IsOracle", new(oracleClient).IsOracle)
 	})
 }
 
@@ -56,4 +65,25 @@ func (c *pgClient) ExecuteQuery(ctx context.Context, host string, port int, user
 		return nil, err
 	}
 	return jsutils.UnmarshalSQLRows(rows)
+}
+
+// oracleClient is nuclei's client with an IsOracle that survives versions
+// fingerprintx v1.1.15 cannot format (18c and later, or none): its parseInfo
+// then indexes out of range. The baked templates also call IsOracle on the
+// module itself, which nuclei does not export.
+type oracleClient struct{ oracle.OracleClient }
+
+func (c *oracleClient) IsOracle(ctx context.Context, host string, port int) (resp oracle.IsOracleResponse, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			var indexErr runtime.Error
+			if cause, ok := r.(error); !ok || !errors.As(cause, &indexErr) || !strings.Contains(indexErr.Error(), "index out of range") {
+				panic(r)
+			}
+			// parseInfo only runs on a reply already recognised as Oracle's, so
+			// just the version is unknown.
+			resp, err = oracle.IsOracleResponse{IsOracle: true}, nil
+		}
+	}()
+	return c.OracleClient.IsOracle(ctx, host, port)
 }
