@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -602,6 +604,12 @@ func TestExecute_SOAOnlyNamesSkippedExceptInput(t *testing.T) {
 // fakeResolver is a DNS-over-TCP upstream (what the forwarder speaks)
 // answering every query with rcode.
 func fakeResolver(t *testing.T, rcode byte) string {
+	return fakeResolverUntil(t, rcode, math.MaxInt64)
+}
+
+// fakeResolverUntil goes silent for good after limit answers.
+func fakeResolverUntil(t *testing.T, rcode byte, limit int64) string {
+	var answers atomic.Int64
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -622,7 +630,7 @@ func fakeResolver(t *testing.T, rcode byte) string {
 						return
 					}
 					q := make([]byte, binary.BigEndian.Uint16(l[:]))
-					if _, err := io.ReadFull(c, q); err != nil || len(q) < 12 {
+					if _, err := io.ReadFull(c, q); err != nil || len(q) < 12 || answers.Add(1) > limit {
 						return
 					}
 					q[2], q[3] = 0x81, 0x80|rcode // QR, RD, RA + rcode
@@ -649,6 +657,15 @@ func TestExecute_NoResolverReachableIsRetryable(t *testing.T) {
 	fs, err := run(t, "query")
 	if err == nil || err.Error() != "retryable: subfinder: no DNS resolver answered" || len(fs) != 0 {
 		t.Fatalf("want the no-resolver error and no findings, got %d, %v", len(fs), err)
+	}
+}
+
+// One early answer must not hide that every later lookup was lost.
+func TestExecute_ResolverLostPartWayIsRetryable(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	t.Setenv("OASM_DNS_RESOLVERS", fakeResolverUntil(t, 3, 1))
+	if _, err := run(t, "query"); err == nil || err.Error() != "retryable: subfinder: no DNS resolver answered" {
+		t.Fatalf("want the no-resolver error, got %v", err)
 	}
 }
 

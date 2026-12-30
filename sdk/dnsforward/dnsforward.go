@@ -33,10 +33,13 @@ const (
 	defaultListen = "127.0.0.1:5353"
 	// attemptTimeout bounds dial plus exchange for one resolver.
 	attemptTimeout = 3 * time.Second
-	headerLen      = 12
-	maxMsg         = 65535
-	tcBit          = 0x02 // TC flag, in the first flags byte
-	typeOPT        = 41
+	// hedgeDelay is how long a resolver may stay silent before the next one is
+	// asked too. nuclei gives up on a query after 1 s, dnsx after 3 s.
+	hedgeDelay = 300 * time.Millisecond
+	headerLen  = 12
+	maxMsg     = 65535
+	tcBit      = 0x02 // TC flag, in the first flags byte
+	typeOPT    = 41
 )
 
 // Config configures Start. Zero values fall back to the documented defaults.
@@ -44,7 +47,7 @@ type Config struct {
 	// Listen is the UDP+TCP listen address (default 127.0.0.1:5353; a
 	// non-root container user cannot bind port 53).
 	Listen string
-	// Resolvers are host:port upstreams tried in order (default from env
+	// Resolvers are host:port upstreams, in order of preference (default from env
 	// OASM_DNS_RESOLVERS, comma separated, else 1.1.1.1:53 and 8.8.8.8:53).
 	Resolvers []string
 	// ProxyURL is a socks5/socks5h URL (default from env ALL_PROXY). Empty
@@ -54,16 +57,32 @@ type Config struct {
 	Stats *Stats
 }
 
-// Stats counts queries, for callers whose tool does not report a DNS outage.
-// Safe for concurrent use.
-type Stats struct{ queries, answered atomic.Uint64 }
-
-// NoneAnswered reports whether there were queries and no resolver answered a
-// single one. Any DNS response is an answer, SERVFAIL included: it proves the
-// resolver is reachable, and a broken zone returns it for every name.
-func (s *Stats) NoneAnswered() bool {
-	return s.queries.Load() > 0 && s.answered.Load() == 0
+// Stats records which queries got an answer, for callers whose tool does not
+// report a DNS outage. One Stats belongs to one Start.
+type Stats struct {
+	answered, unanswered atomic.Uint64
+	ask                  func(ctx context.Context, query []byte) []byte
 }
+
+// Reset starts the count over, for a forwarder that outlives a job.
+func (s *Stats) Reset() {
+	s.answered.Store(0)
+	s.unanswered.Store(0)
+}
+
+// Outage reports whether lookups were lost because no resolver could be
+// reached: none got an answer, or some did not and the resolvers are still
+// silent now. Any DNS response is an answer, SERVFAIL included. The second
+// check keeps a zone whose own servers time out from counting as an outage.
+func (s *Stats) Outage(ctx context.Context) bool {
+	if s.unanswered.Load() == 0 {
+		return false
+	}
+	return s.answered.Load() == 0 || s.ask(ctx, rootQuery) == nil
+}
+
+// rootQuery asks for the root's NS records, which every resolver knows.
+var rootQuery = []byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1}
 
 // Start begins serving and returns the bound address. It stops when ctx ends.
 func Start(ctx context.Context, cfg Config) (string, error) {
@@ -96,6 +115,7 @@ func Start(ctx context.Context, cfg Config) (string, error) {
 	for _, r := range cfg.Resolvers {
 		f.upstreams = append(f.upstreams, &upstream{addr: r, dialer: dialer})
 	}
+	cfg.Stats.ask = f.ask
 	go func() {
 		<-ctx.Done()
 		_ = pc.Close()
@@ -236,14 +256,40 @@ func (f *forwarder) resolve(ctx context.Context, query []byte) []byte {
 	if len(query) < headerLen {
 		return nil
 	}
-	f.stats.queries.Add(1)
-	for _, u := range f.upstreams {
-		if resp, err := u.exchange(ctx, query); err == nil {
-			f.stats.answered.Add(1)
-			return resp
+	if resp := f.ask(ctx, query); resp != nil {
+		f.stats.answered.Add(1)
+		return resp
+	}
+	f.stats.unanswered.Add(1)
+	return servfail(query)
+}
+
+// ask returns the first upstream answer, nil if there is none. The next
+// resolver is asked once the ones before failed or stayed silent for
+// hedgeDelay. A slow one is not cancelled: that would drop its pooled conn.
+func (f *forwarder) ask(ctx context.Context, query []byte) []byte {
+	answers := make(chan []byte, len(f.upstreams))
+	hedge := time.NewTicker(hedgeDelay)
+	defer hedge.Stop()
+	for next, failed := 0, 0; failed < len(f.upstreams); {
+		if next < len(f.upstreams) {
+			u := f.upstreams[next]
+			next++
+			go func() {
+				resp, _ := u.exchange(ctx, query) // nil on error
+				answers <- resp
+			}()
+		}
+		select {
+		case resp := <-answers:
+			if resp != nil {
+				return resp
+			}
+			failed++
+		case <-hedge.C:
 		}
 	}
-	return servfail(query)
+	return nil
 }
 
 func writeFrame(w io.Writer, msg []byte) error {

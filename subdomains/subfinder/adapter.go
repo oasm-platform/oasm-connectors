@@ -207,7 +207,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return exitError("subfinder", target, subWait, subErr.String())
 	}
 	// dnsx prints nothing and exits 0 when every lookup fails.
-	if dnsStats.NoneAnswered() {
+	if dnsStats.Outage(ctx) {
 		return errors.New("retryable: subfinder: no DNS resolver answered")
 	}
 	if unreadable != "" {

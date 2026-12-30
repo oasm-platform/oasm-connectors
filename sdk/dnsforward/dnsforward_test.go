@@ -9,7 +9,9 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -533,26 +535,74 @@ func TestUDPInflightIsBounded(t *testing.T) {
 	}
 }
 
-func TestStatsNoneAnswered(t *testing.T) {
+// silentDNS accepts conns and never answers, like a filtered resolver.
+func silentDNS(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	serveConns(t, ln, func(c net.Conn) { _, _ = io.Copy(io.Discard, c) })
+	return ln.Addr().String()
+}
+
+// The clients behind the forwarder give up after 1 s (nuclei) or 3 s (dnsx).
+func TestSilentFirstResolverDoesNotDelayTheAnswer(t *testing.T) {
+	addr := start(t, Config{Resolvers: []string{silentDNS(t), fakeDNS(t, 4)}})
+	begin := time.Now()
+	resp := udpExchange(t, addr, query(2, 0))
+	if binary.BigEndian.Uint16(resp[6:8]) != 1 {
+		t.Fatalf("second resolver not used: % x", resp)
+	}
+	if took := time.Since(begin); took > 900*time.Millisecond {
+		t.Fatalf("answer took %s", took)
+	}
+}
+
+func TestStatsOutage(t *testing.T) {
 	dead, _ := net.Listen("tcp", "127.0.0.1:0")
 	deadAddr := dead.Addr().String()
 	dead.Close()
+	// Closes the conn on a query for "lost."; after "end." it answers nothing.
+	flaky := func(t *testing.T) string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		var down atomic.Bool
+		serveConns(t, ln, func(c net.Conn) {
+			for {
+				q, err := readFrame(c)
+				if err != nil || down.Load() || strings.Contains(string(q), "lost") {
+					return
+				}
+				down.Store(strings.Contains(string(q), "end"))
+				_ = writeFrame(c, answer(q, 4))
+			}
+		})
+		return ln.Addr().String()
+	}
 	for name, tc := range map[string]struct {
 		resolvers []string
+		names     []string
 		want      bool
 	}{
-		"no resolver reachable": {[]string{deadAddr}, true},
-		"second one answers":    {[]string{deadAddr, fakeDNS(t, 4)}, false},
+		"no query":                     {[]string{deadAddr}, nil, false},
+		"no resolver reachable":        {[]string{deadAddr}, []string{"a"}, true},
+		"second one answers":           {[]string{deadAddr, fakeDNS(t, 4)}, []string{"a"}, false},
+		"one name lost, resolver fine": {[]string{flaky(t)}, []string{"a", "lost"}, false},
+		"resolver lost part way":       {[]string{flaky(t)}, []string{"end", "b"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stats Stats
 			addr := start(t, Config{Resolvers: tc.resolvers, Stats: &stats})
-			if stats.NoneAnswered() {
-				t.Error("NoneAnswered before any query")
+			for i, n := range tc.names {
+				udpExchange(t, addr, queryName(uint16(i), n))
 			}
-			udpExchange(t, addr, query(1, 0))
-			if got := stats.NoneAnswered(); got != tc.want {
-				t.Errorf("NoneAnswered = %v, want %v", got, tc.want)
+			if got := stats.Outage(context.Background()); got != tc.want {
+				t.Errorf("Outage = %v, want %v", got, tc.want)
 			}
 		})
 	}
