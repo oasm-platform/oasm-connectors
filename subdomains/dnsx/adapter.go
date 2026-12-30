@@ -113,10 +113,11 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	if err != nil {
 		return err
 	}
-	if negative {
-		return nil
-	}
-	data, err := json.Marshal(hostnameData{Value: target, DNSRecords: records})
+	data, err := json.Marshal(hostnameData{
+		Value:      target,
+		DNSRecords: records,
+		Negative:   negative,
+	})
 	if err != nil {
 		return err
 	}

@@ -51,6 +51,9 @@ type dnsxResult struct {
 type hostnameData struct {
 	Value      string              `json:"value"`
 	DNSRecords map[string][]string `json:"dnsRecords"`
+	// Negative marks an authoritative NXDOMAIN with no records. Core clears
+	// stale DNS records for it, while timeouts/errors emit nothing and keep them.
+	Negative bool `json:"negative,omitempty"`
 }
 
 // normalizeName lowercases a DNS name and strips a trailing root dot.
@@ -156,7 +159,7 @@ func evaluateResolution(res dnsxResult) (map[string][]string, bool, error) {
 	}
 	if noError == 0 {
 		// Every requested type answered NXDOMAIN: the name does not exist.
-		return nil, true, nil
+		return map[string][]string{}, true, nil
 	}
 	if nxdomain > 0 {
 		return nil, false, fmt.Errorf(

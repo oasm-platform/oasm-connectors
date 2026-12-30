@@ -61,6 +61,7 @@ func run(t *testing.T, mode string, inputs map[string]any) ([]connector.Finding,
 type item struct {
 	Value      string              `json:"value"`
 	DNSRecords map[string][]string `json:"dnsRecords"`
+	Negative   bool                `json:"negative,omitempty"`
 }
 
 func TestExecute_EmitsOneNormalizedFinding(t *testing.T) {
@@ -130,13 +131,20 @@ func TestExecute_EmitsOneNormalizedFinding(t *testing.T) {
 	}
 }
 
-func TestExecute_NXDomainIsClean(t *testing.T) {
+func TestExecute_NXDomainEmitsExplicitNegative(t *testing.T) {
 	fs, err := run(t, "nxdomain", map[string]any{"target": "app.example.com"})
 	if err != nil {
 		t.Fatalf("want a clean NXDOMAIN result, got error: %v", err)
 	}
-	if len(fs) != 0 {
-		t.Fatalf("want no findings, got %d: %+v", len(fs), fs)
+	if len(fs) != 1 {
+		t.Fatalf("want one explicit negative finding, got %d: %+v", len(fs), fs)
+	}
+	var got item
+	if err := json.Unmarshal([]byte(fs[0].Data), &got); err != nil {
+		t.Fatalf("Data is not item JSON: %v: %s", err, fs[0].Data)
+	}
+	if got.Value != "app.example.com" || !got.Negative || len(got.DNSRecords) != 0 {
+		t.Fatalf("negative data = %+v, want value app.example.com, negative true, empty records", got)
 	}
 }
 
