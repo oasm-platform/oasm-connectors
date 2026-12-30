@@ -27,6 +27,7 @@ var (
 
 // TestMain removes the compiled fake once every test has run.
 func TestMain(m *testing.M) {
+	_ = os.Unsetenv("ALL_PROXY") // hermetic: Execute contacts the proxy it names
 	code := m.Run()
 	if fakeDir != "" {
 		_ = os.RemoveAll(fakeDir)
@@ -226,9 +227,10 @@ func TestExecute_ArgvConnectScanJSONAndForwarder(t *testing.T) {
 }
 
 func TestExecute_ProxySplitFromAllProxy(t *testing.T) {
-	t.Setenv("ALL_PROXY", "socks5h://oasm:tok%2Bsecret@worker-1:26277")
+	proxy := fakeSOCKS(t, "oasm", "tok+secret")
+	t.Setenv("ALL_PROXY", "socks5h://oasm:tok%2Bsecret@"+proxy)
 	got := argsOf(t)
-	if v, _ := flagValue(got, "-proxy"); v != "worker-1:26277" {
+	if v, _ := flagValue(got, "-proxy"); v != proxy {
 		t.Errorf("-proxy = %q, argv %v", v, got)
 	}
 	if v, _ := flagValue(got, "-proxy-auth"); v != "oasm:tok+secret" {
@@ -452,6 +454,46 @@ func TestExecute_WorkingProxyNoOpenPortIsSuccess(t *testing.T) {
 	t.Setenv("ALL_PROXY", "socks5h://oasm:tok@"+fakeSOCKS(t, "oasm", "tok"))
 	fs, err := runTargetCtx(t, context.Background(), "203.0.113.10", "empty")
 	if err != nil || len(fs) != 0 {
+		t.Fatalf("want 0 findings and nil error, got %d, %v", len(fs), err)
+	}
+}
+
+// A proxy lost part way leaves the ports not reached yet looking closed: the
+// ports found before stay valid, but the run is not complete.
+func TestExecute_ProxyDownAfterFindingsIsRetryable(t *testing.T) {
+	t.Setenv("ALL_PROXY", "socks5h://oasm:tok@"+closedAddr(t))
+	fs, err := runTargetCtx(t, context.Background(), "203.0.113.10", "default")
+	if err == nil || !strings.HasPrefix(err.Error(), "retryable:") || len(fs) != 2 {
+		t.Fatalf("want 2 findings and a retryable proxy error, got %d, %v", len(fs), err)
+	}
+}
+
+// naabu also offers "no authentication", so a proxy that picks it although the
+// URL has credentials did carry the scan.
+func TestExecute_ProxyWithoutAuthenticationIsSuccess(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			b := make([]byte, 257)
+			n, _ := c.Read(b)
+			reply := byte(0xff)
+			if n > 2 && slices.Contains(b[2:n], 0x00) {
+				reply = 0x00
+			}
+			_, _ = c.Write([]byte{0x05, reply})
+			_ = c.Close()
+		}
+	}()
+	t.Setenv("ALL_PROXY", "socks5h://oasm:tok@"+ln.Addr().String())
+	if fs, err := runTargetCtx(t, context.Background(), "203.0.113.10", "empty"); err != nil || len(fs) != 0 {
 		t.Fatalf("want 0 findings and nil error, got %d, %v", len(fs), err)
 	}
 }

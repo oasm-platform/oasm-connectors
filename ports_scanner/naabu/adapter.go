@@ -41,8 +41,8 @@ func (Adapter) Validate(ctx context.Context, inputs map[string]any) error {
 }
 
 // Execute runs naabu and emits one Finding per open port. No open port is a
-// clean, empty run only if the proxy answers: naabu exits 0 with no output when
-// every dial through a down proxy fails. Containers on the internal network
+// clean, empty run only if the proxy answers: naabu reads every failed dial
+// through it as a closed port and exits 0. Containers on the internal network
 // have no DNS of their own, so naabu queries a local forwarder that relays
 // through the worker proxy.
 func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- connector.Finding) error {
@@ -88,7 +88,6 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	}
 
 	var unreadable string
-	emitted := 0
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	var emitErr error
@@ -108,7 +107,6 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		case <-procCtx.Done():
 			emitErr = procCtx.Err()
 		case out <- openPortFinding(target, l):
-			emitted++
 		}
 		if emitErr != nil {
 			break
@@ -139,14 +137,10 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	if unreadable != "" {
 		return fmt.Errorf("retryable: naabu: unreadable output line %q", truncate(unreadable, 200))
 	}
-	// Nothing found: confirm the proxy really carried the scan. A proxy that is
-	// down (or refuses the credentials) makes naabu look like a clean empty scan.
-	if emitted == 0 {
-		if proxy := os.Getenv("ALL_PROXY"); proxy != "" {
-			if err := checkProxy(procCtx, proxy); err != nil {
-				return err
-			}
-		}
+	// Confirm the proxy could carry the scan. Also when ports were found: a proxy
+	// lost part way turns the rest of the ports into closed ones.
+	if proxy := os.Getenv("ALL_PROXY"); proxy != "" {
+		return checkProxy(procCtx, proxy)
 	}
 	return nil
 }
@@ -155,9 +149,9 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 const checkProxyTimeout = 10 * time.Second
 
 // checkProxy performs a SOCKS5 greeting and, when the proxy URL carries
-// credentials, the username/password subnegotiation (RFC 1928, RFC 1929). It
-// returns nil only if the proxy accepts the session. Errors never include the
-// password.
+// credentials, the username/password subnegotiation (RFC 1928, RFC 1929),
+// offering the same methods as naabu. It returns nil only if the proxy accepts
+// the session. Errors never include the credentials.
 func checkProxy(ctx context.Context, raw string) error {
 	addr, auth, err := splitProxy(raw)
 	if err != nil {
@@ -176,11 +170,11 @@ func checkProxy(ctx context.Context, raw string) error {
 	defer stop()
 
 	hasAuth := auth != ""
-	method := byte(0x00) // no authentication
+	greeting := []byte{0x05, 0x01, 0x00} // no authentication
 	if hasAuth {
-		method = 0x02 // username/password
+		greeting = []byte{0x05, 0x02, 0x00, 0x02} // or username/password
 	}
-	if _, err := conn.Write([]byte{0x05, 0x01, method}); err != nil {
+	if _, err := conn.Write(greeting); err != nil {
 		return proxyHandshakeErr(ctx, addr, "greeting", err)
 	}
 	var sel [2]byte
@@ -190,11 +184,11 @@ func checkProxy(ctx context.Context, raw string) error {
 	if sel[0] != 0x05 {
 		return fmt.Errorf("retryable: naabu: proxy %s did not answer as SOCKS5", addr)
 	}
-	if !hasAuth {
-		if sel[1] != 0x00 {
-			return fmt.Errorf("retryable: naabu: proxy %s requires authentication", addr)
-		}
+	if sel[1] == 0x00 {
 		return nil
+	}
+	if !hasAuth {
+		return fmt.Errorf("retryable: naabu: proxy %s requires authentication", addr)
 	}
 	if sel[1] != 0x02 {
 		return fmt.Errorf("retryable: naabu: proxy %s rejected username/password authentication", addr)
@@ -202,7 +196,7 @@ func checkProxy(ctx context.Context, raw string) error {
 
 	user, pass, _ := strings.Cut(auth, ":")
 	if len(user) > 255 || len(pass) > 255 {
-		return fmt.Errorf("naabu: proxy credentials exceed SOCKS5 length limits")
+		return errors.New("fatal: naabu: proxy credentials exceed SOCKS5 length limits")
 	}
 	sub := []byte{0x01, byte(len(user))}
 	sub = append(sub, user...)
