@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -36,10 +37,12 @@ const (
 	// hedgeDelay is how long a resolver may stay silent before the next one is
 	// asked too. nuclei gives up on a query after 1 s, dnsx after 3 s.
 	hedgeDelay = 300 * time.Millisecond
-	headerLen  = 12
-	maxMsg     = 65535
-	tcBit      = 0x02 // TC flag, in the first flags byte
-	typeOPT    = 41
+	// negativeWait is a multiple of hedgeDelay, and below nuclei's 1 s.
+	negativeWait = 3 * hedgeDelay
+	headerLen    = 12
+	maxMsg       = 65535
+	tcBit        = 0x02 // TC flag, in the first flags byte
+	typeOPT      = 41
 )
 
 // Config configures Start. Zero values fall back to the documented defaults.
@@ -57,28 +60,23 @@ type Config struct {
 	Stats *Stats
 }
 
-// Stats records which queries got an answer, for callers whose tool does not
+// Stats counts the queries that got no answer, for callers whose tool does not
 // report a DNS outage. One Stats belongs to one Start.
 type Stats struct {
-	answered, unanswered atomic.Uint64
-	ask                  func(ctx context.Context, query []byte) []byte
+	unanswered atomic.Uint64
+	ask        func(ctx context.Context, query []byte) []byte
 }
 
 // Reset starts the count over, for a forwarder that outlives a job.
 func (s *Stats) Reset() {
-	s.answered.Store(0)
 	s.unanswered.Store(0)
 }
 
-// Outage reports whether lookups were lost because no resolver could be
-// reached: none got an answer, or some did not and the resolvers are still
-// silent now. Any DNS response is an answer, SERVFAIL included. The second
-// check keeps a zone whose own servers time out from counting as an outage.
+// Outage reports whether lookups were lost and no resolver can be reached now.
+// Any DNS response is an answer, SERVFAIL included. Lost lookups alone are no
+// outage: a zone whose own servers time out loses them too.
 func (s *Stats) Outage(ctx context.Context) bool {
-	if s.unanswered.Load() == 0 {
-		return false
-	}
-	return s.answered.Load() == 0 || s.ask(ctx, rootQuery) == nil
+	return s.unanswered.Load() > 0 && s.ask(ctx, rootQuery) == nil
 }
 
 // rootQuery asks for the root's NS records, which every resolver knows.
@@ -257,39 +255,61 @@ func (f *forwarder) resolve(ctx context.Context, query []byte) []byte {
 		return nil
 	}
 	if resp := f.ask(ctx, query); resp != nil {
-		f.stats.answered.Add(1)
 		return resp
 	}
 	f.stats.unanswered.Add(1)
 	return servfail(query)
 }
 
-// ask returns the first upstream answer, nil if there is none. The next
-// resolver is asked once the ones before failed or stayed silent for
-// hedgeDelay. A slow one is not cancelled: that would drop its pooled conn.
+// ask returns the upstreams' answer, nil if there is none. The next resolver is
+// asked once the ones before failed or stayed silent for hedgeDelay. An answer
+// without records counts only when no earlier resolver is still due, or at
+// negativeWait: the first one may know internal names the others do not. A slow
+// resolver is not cancelled: that would drop its pooled conn.
 func (f *forwarder) ask(ctx context.Context, query []byte) []byte {
-	answers := make(chan []byte, len(f.upstreams))
+	type answer struct {
+		from int
+		resp []byte // nil on error
+	}
+	answers := make(chan answer, len(f.upstreams))
 	hedge := time.NewTicker(hedgeDelay)
 	defer hedge.Stop()
-	for next, failed := 0, 0; failed < len(f.upstreams); {
+	begin := time.Now()
+	got := make([]*answer, len(f.upstreams))
+	for next := 0; ; {
 		if next < len(f.upstreams) {
-			u := f.upstreams[next]
+			i := next
 			next++
 			go func() {
-				resp, _ := u.exchange(ctx, query) // nil on error
-				answers <- resp
+				resp, _ := f.upstreams[i].exchange(ctx, query)
+				answers <- answer{i, resp}
 			}()
 		}
 		select {
-		case resp := <-answers:
-			if resp != nil {
-				return resp
+		case a := <-answers:
+			if hasRecords(a.resp) {
+				return a.resp
 			}
-			failed++
+			got[a.from] = &a
 		case <-hedge.C:
 		}
+		late := time.Since(begin) >= negativeWait
+		for _, a := range got {
+			if a == nil && !late {
+				break // still due
+			}
+			if a != nil && a.resp != nil {
+				return a.resp
+			}
+		}
+		if !slices.Contains(got, nil) {
+			return nil // all failed
+		}
 	}
-	return nil
+}
+
+func hasRecords(resp []byte) bool {
+	return len(resp) >= headerLen && binary.BigEndian.Uint16(resp[6:8]) > 0
 }
 
 func writeFrame(w io.Writer, msg []byte) error {

@@ -560,6 +560,68 @@ func TestSilentFirstResolverDoesNotDelayTheAnswer(t *testing.T) {
 	}
 }
 
+// rcodeDNS answers every query with rcode and no records after delay.
+func rcodeDNS(t *testing.T, rcode byte, delay time.Duration) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	serveConns(t, ln, func(c net.Conn) {
+		for {
+			q, err := readFrame(c)
+			if err != nil {
+				return
+			}
+			time.Sleep(delay)
+			a := q[:questionEnd(q)]
+			a[2], a[3] = a[2]|0x80, rcode
+			_ = writeFrame(c, a)
+		}
+	})
+	return ln.Addr().String()
+}
+
+// A resolver that knows internal names comes first: a later one that does not
+// know them must not win by being faster.
+func TestNegativeAnswerWaitsForThePreferredResolver(t *testing.T) {
+	slow := func(t *testing.T) string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		serveConns(t, ln, func(c net.Conn) {
+			if q, err := readFrame(c); err == nil {
+				time.Sleep(450 * time.Millisecond)
+				_ = writeFrame(c, answer(q, 4))
+			}
+		})
+		return ln.Addr().String()
+	}
+	for name, tc := range map[string]struct {
+		first string
+		rcode byte
+	}{
+		"slow":   {slow(t), 0},
+		"silent": {silentDNS(t), 3},
+		"failed": {rcodeDNS(t, 2, 0), 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr := start(t, Config{Resolvers: []string{tc.first, rcodeDNS(t, 3, 0)}})
+			begin := time.Now()
+			resp := udpExchange(t, addr, query(1, 0))
+			if got := resp[3] & 0x0F; got != tc.rcode {
+				t.Errorf("rcode = %d, want %d", got, tc.rcode)
+			}
+			if took := time.Since(begin); took > 950*time.Millisecond {
+				t.Errorf("answer took %s, nuclei gives up after 1 s", took)
+			}
+		})
+	}
+}
+
 func TestStatsOutage(t *testing.T) {
 	dead, _ := net.Listen("tcp", "127.0.0.1:0")
 	deadAddr := dead.Addr().String()
@@ -589,11 +651,12 @@ func TestStatsOutage(t *testing.T) {
 		names     []string
 		want      bool
 	}{
-		"no query":                     {[]string{deadAddr}, nil, false},
-		"no resolver reachable":        {[]string{deadAddr}, []string{"a"}, true},
-		"second one answers":           {[]string{deadAddr, fakeDNS(t, 4)}, []string{"a"}, false},
-		"one name lost, resolver fine": {[]string{flaky(t)}, []string{"a", "lost"}, false},
-		"resolver lost part way":       {[]string{flaky(t)}, []string{"end", "b"}, true},
+		"no query":                      {[]string{deadAddr}, nil, false},
+		"no resolver reachable":         {[]string{deadAddr}, []string{"a"}, true},
+		"second one answers":            {[]string{deadAddr, fakeDNS(t, 4)}, []string{"a"}, false},
+		"one name lost, resolver fine":  {[]string{flaky(t)}, []string{"a", "lost"}, false},
+		"only name lost, resolver fine": {[]string{flaky(t)}, []string{"lost"}, false},
+		"resolver lost part way":        {[]string{flaky(t)}, []string{"end", "b"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stats Stats
