@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 	"github.com/oasm-platform/oasm-connectors/sdk/gitrepo"
 )
 
@@ -148,6 +149,7 @@ func runGitleaks(ctx context.Context, args []string) (string, error) {
 		bin = "gitleaks"
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = env.Child()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err := cmd.Run()

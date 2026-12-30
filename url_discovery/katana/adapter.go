@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // katanaHardTimeout bounds the whole katana process. katana's -timeout is a
@@ -105,6 +106,7 @@ func (a KatanaAdapter) Execute(ctx context.Context, inputs map[string]any, out c
 	stderr := connector.NewTailWriter(2048)
 
 	cmd := exec.CommandContext(runCtx, bin, buildKatanaArgs(target, cfg, patternFiles)...)
+	cmd.Env = env.Child()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("katana: stdout pipe: %w", err)

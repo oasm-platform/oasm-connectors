@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // rustscanHardTimeout bounds the whole rustscan process. The manifest's
@@ -117,6 +118,7 @@ func (a RustscanAdapter) Execute(ctx context.Context, inputs map[string]any, out
 	}
 
 	cmd := exec.CommandContext(runCtx, bin, buildRustscanArgs(ip, cfg)...)
+	cmd.Env = env.Child()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("rustscan: stdout pipe: %w", err)

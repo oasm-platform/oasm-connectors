@@ -16,6 +16,7 @@ import (
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 	"github.com/oasm-platform/oasm-connectors/sdk/dnsforward"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // hardTimeout bounds the run; the manifest's timeoutSeconds (1800s) sits above
@@ -76,6 +77,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 		return err
 	}
 	cmd := exec.CommandContext(procCtx, envOr("NAABU_BIN", "naabu"), args...)
+	cmd.Env = env.Child()
 	cmd.WaitDelay = 2 * time.Second // a grandchild holding stdout must not block Wait
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

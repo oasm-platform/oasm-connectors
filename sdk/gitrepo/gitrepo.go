@@ -24,6 +24,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // Input keys of the repository contract.
@@ -152,20 +154,19 @@ func Clone(ctx context.Context, in Inputs, opts Options) (*Checkout, error) {
 func runGit(ctx context.Context, gitBin, dir string, in Inputs, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, gitBin, args...)
 	cmd.Dir = dir
-	env := append(os.Environ(),
+	cmd.Env = append(env.Child(),
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=",
 		"GCM_INTERACTIVE=never",
 	)
 	if in.Token != "" {
 		basic := base64.StdEncoding.EncodeToString([]byte(in.Username + ":" + in.Token))
-		env = append(env,
+		cmd.Env = append(cmd.Env,
 			"GIT_CONFIG_COUNT=1",
 			"GIT_CONFIG_KEY_0=http.extraHeader",
 			"GIT_CONFIG_VALUE_0=Authorization: Basic "+basic,
 		)
 	}
-	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

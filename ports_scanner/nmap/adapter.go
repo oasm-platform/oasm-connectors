@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // nmapHardTimeout bounds the whole nmap process. The manifest's
@@ -138,6 +139,7 @@ func (a NmapAdapter) Execute(ctx context.Context, inputs map[string]any, out cha
 	// never re-resolves and never emits PTR noise to stderr.
 	vulns := connector.Category(ctx) == categoryVulnerabilities
 	cmd := exec.CommandContext(runCtx, bin, buildNmapArgs(ip, cfg, vulns)...)
+	cmd.Env = env.Child()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("nmap: stdout pipe: %w", err)

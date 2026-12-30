@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // ffufHardTimeout bounds the whole ffuf process. ffuf's -timeout is a
@@ -80,6 +81,7 @@ func (a FfufAdapter) Execute(ctx context.Context, inputs map[string]any, out cha
 	tail.limit = 2048
 
 	cmd := exec.CommandContext(runCtx, bin, buildFfufArgs(base, wordlist, cfg)...)
+	cmd.Env = env.Child()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("ffuf: stdout pipe: %w", err)

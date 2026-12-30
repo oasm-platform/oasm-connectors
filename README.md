@@ -84,7 +84,7 @@ A multi-module Go monorepo. The root module holds only the manifest tooling; eac
 ├── sdk/                      its own module — the connector SDK (imported by every connector)
 │   ├── connector/            Adapter interface + Finding type and validation
 │   ├── runtime/              dial Worker, register, execute loop, stream findings
-│   ├── env/                  Worker-injected configuration and INPUT_* parsing
+│   ├── env/                  Worker-injected configuration, INPUT_* parsing, tool environment
 │   ├── transport/            gRPC dialing, plaintext and mTLS credentials
 │   ├── execution/            per-execution context and stream helpers
 │   ├── lifecycle/            init → ready → running → shutdown state machine
@@ -233,6 +233,7 @@ Design notes for the adapter:
 - **Prefer in-process embedding over a CLI wrapper** where the tool offers a library: no subprocess lifecycle, no output-format drift, cancellation propagates naturally. Wrap a CLI only when no usable library exists, and then guard the contract with a fake binary in `testdata/`.
 - **Remote-API tools ship no bundled binary at all** — the adapter is the client, and credentials belong in `configSchema`, never in code or the image.
 - **Map severities explicitly.** Collapse the tool's own scale onto the five-value enum with a table, not with string guessing.
+- **Start tools with `cmd.Env = env.Child()`** (`sdk/env`). It is the process environment without the connector's own variables (`WORKER_*`, `OASM_*`, `INPUT_*`, the execution identity), which no wrapped tool reads.
 - **Never leak secrets into findings or logs.** Findings are persisted and displayed; config values are not.
 
 ### Multi-mode connectors

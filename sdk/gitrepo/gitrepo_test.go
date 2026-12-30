@@ -109,3 +109,34 @@ func TestCloneFailureRedactsToken(t *testing.T) {
 		t.Fatalf("token leaked in error: %v", err)
 	}
 }
+
+// A stand-in git records its environment: git gets its own settings and the
+// credentials header, not the connector's variables.
+func TestCloneEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	envFile, git := filepath.Join(dir, "env"), filepath.Join(dir, "git")
+	if err := os.WriteFile(git, []byte("#!/bin/sh\nenv >>'"+envFile+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WORKER_TOKEN", "tok")
+	t.Setenv("INPUT_TOKEN", "tok")
+	c, err := Clone(context.Background(), Inputs{Repository: "https://git.invalid/r", Username: "u", Token: "t"}, Options{Git: git, TempDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	raw, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"WORKER_TOKEN=", "INPUT_TOKEN="} {
+		if strings.Contains(string(raw), k) {
+			t.Errorf("git inherited %s", k)
+		}
+	}
+	for _, k := range []string{"PATH=", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_KEY_0=http.extraHeader"} {
+		if !strings.Contains(string(raw), k) {
+			t.Errorf("git environment lacks %s", k)
+		}
+	}
+}

@@ -10,6 +10,13 @@ import (
 // fake-httpx mimics `httpx -json -silent`: one JSON object per line on stdout.
 // Field names mirror real httpx v1.13.1 -json output.
 func main() {
+	if f := os.Getenv("FAKE_HTTPX_ENV_FILE"); f != "" {
+		raw, _ := json.Marshal(os.Environ())
+		if err := os.WriteFile(f, raw, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "write env:", err)
+			os.Exit(1)
+		}
+	}
 	if f := os.Getenv("FAKE_HTTPX_ARGS_FILE"); f != "" {
 		raw, _ := json.Marshal(os.Args[1:])
 		if err := os.WriteFile(f, raw, 0o644); err != nil {
