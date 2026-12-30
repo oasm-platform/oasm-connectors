@@ -137,6 +137,9 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	if unreadable != "" {
 		return fmt.Errorf("retryable: naabu: unreadable output line %q", truncate(unreadable, 200))
 	}
+	if strings.Contains(stderr.String(), lossWarning) {
+		return errors.New("retryable: naabu: the container ran out of sockets or source ports, open ports may be missing")
+	}
 	// Confirm the proxy could carry the scan. Also when ports were found: a proxy
 	// lost part way turns the rest of the ports into closed ones.
 	if proxy := os.Getenv("ALL_PROXY"); proxy != "" {
@@ -229,6 +232,9 @@ func exitError(target string, err error, tail string) error {
 		code = exitErr.ExitCode()
 	}
 	msg := fmt.Sprintf("naabu: exited %d for %s", code, target)
+	if i := strings.Index(tail, "\n["); i >= 0 {
+		tail = tail[i+1:] // the first log line, past the banner
+	}
 	if tail != "" {
 		msg += ": " + tail
 	}

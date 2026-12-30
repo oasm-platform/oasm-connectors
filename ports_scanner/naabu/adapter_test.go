@@ -214,8 +214,11 @@ func TestExecute_ArgvConnectScanJSONAndForwarder(t *testing.T) {
 			t.Errorf("%s = %q, argv %v", want[0], v, got)
 		}
 	}
-	if !slices.Contains(got, "-json") || !slices.Contains(got, "-silent") || !slices.Contains(got, "-duc") {
-		t.Errorf("-json, -silent and -duc required: %v", got)
+	if !slices.Contains(got, "-json") || !slices.Contains(got, "-nc") || !slices.Contains(got, "-duc") {
+		t.Errorf("-json, -nc and -duc required: %v", got)
+	}
+	if slices.Contains(got, "-silent") {
+		t.Errorf("-silent hides the warning about lost probes: %v", got)
 	}
 	// The resolver is the bound forwarder (port 0 here, 5353 in production).
 	if v, ok := flagValue(got, "-r"); !ok || !strings.HasPrefix(v, "127.0.0.1:") {
@@ -260,6 +263,22 @@ func TestExecute_ToolFailureIsRetryable(t *testing.T) {
 	_, err := run(t, "fail")
 	if err == nil || !strings.Contains(err.Error(), "retryable:") || !strings.Contains(err.Error(), "naabu: boom") || !strings.Contains(err.Error(), "exited 2") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// naabu's banner is not part of the error.
+func TestExecute_FailureStartsAtFirstLogLine(t *testing.T) {
+	_, err := run(t, "fail")
+	if err == nil || strings.Contains(err.Error(), "projectdiscovery.io") || !strings.Contains(err.Error(), "[INF] Running") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// naabu exits 0 although probes failed for lack of local ports; it only warns.
+func TestExecute_LostProbesAreRetryable(t *testing.T) {
+	fs, err := run(t, "loss")
+	if err == nil || !strings.HasPrefix(err.Error(), "retryable: naabu: ") || !strings.Contains(err.Error(), "ran out of") || len(fs) != 1 {
+		t.Fatalf("want 1 finding and a retryable error, got %d, %v", len(fs), err)
 	}
 }
 
