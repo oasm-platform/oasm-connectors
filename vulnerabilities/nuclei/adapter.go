@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
@@ -288,8 +289,8 @@ func (a *NucleiAdapter) Execute(ctx context.Context, inputs map[string]any, out 
 		}
 	}
 
-	findings, skipped := 0, 0
-	defer func() { log.Printf("nuclei: done findings=%d skipped=%d", findings, skipped) }()
+	var findings, skipped atomic.Int64 // nuclei calls back from many goroutines
+	defer func() { log.Printf("nuclei: done findings=%d skipped=%d", findings.Load(), skipped.Load()) }()
 
 	scanErr := engine.ExecuteCallbackWithCtx(ctx, func(ev *nucleiOutput.ResultEvent) {
 		sent, err := emitFinding(ctx, ev, out, mapEvent)
@@ -297,9 +298,9 @@ func (a *NucleiAdapter) Execute(ctx context.Context, inputs map[string]any, out 
 			return
 		}
 		if sent {
-			findings++
+			findings.Add(1)
 		} else {
-			skipped++
+			skipped.Add(1)
 		}
 	})
 
@@ -323,8 +324,8 @@ func (a *NucleiAdapter) Execute(ctx context.Context, inputs map[string]any, out 
 	// skipped results come from nuclei's "host was skipped as it was found
 	// unresponsive" events. Surfacing that as a failure beats reporting a
 	// silent empty scan the operator cannot distinguish from a clean target.
-	if findings == 0 && skipped > 0 {
-		return fmt.Errorf("nuclei scan: 0 findings but %d template results were skipped (target marked unresponsive) — check target reachability and container network egress", skipped)
+	if findings.Load() == 0 && skipped.Load() > 0 {
+		return fmt.Errorf("nuclei scan: 0 findings but %d template results were skipped (target marked unresponsive) — check target reachability and container network egress", skipped.Load())
 	}
 	return nil
 }
