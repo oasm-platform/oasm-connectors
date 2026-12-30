@@ -86,4 +86,4 @@ configSchema:
 resourceDefaults:
   cpu: 500m
   memory: 4096Mi
-  timeoutSeconds: 600
+  timeoutSeconds: 3600
