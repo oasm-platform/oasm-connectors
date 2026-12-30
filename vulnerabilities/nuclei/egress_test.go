@@ -535,3 +535,16 @@ http:
 		t.Fatalf("want the lost proxy, got %v", err)
 	}
 }
+
+func TestTargetIPOfAnAddress(t *testing.T) {
+	d, err := fastdialer.NewDialer(fastdialer.DefaultOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, ip := range []string{"192.0.2.1", "2001:db8::1"} {
+		if got := targetIP(d, ip); got != ip {
+			t.Errorf("targetIP(%s) = %q", ip, got)
+		}
+	}
+}
