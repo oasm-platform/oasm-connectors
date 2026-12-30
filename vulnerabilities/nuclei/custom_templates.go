@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -127,14 +128,14 @@ func customTemplateContent(ctx context.Context, t CustomTemplate) ([]byte, error
 	return data, nil
 }
 
-func downloadTemplate(ctx context.Context, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func downloadTemplate(ctx context.Context, templateURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, templateURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("download: %w", err)
+		return nil, downloadError(err)
 	}
 	resp, err := templateHTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("download: %w", err)
+		return nil, downloadError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -148,6 +149,23 @@ func downloadTemplate(ctx context.Context, url string) ([]byte, error) {
 		return nil, fmt.Errorf("download exceeds %d bytes", maxCustomTemplateBytes)
 	}
 	return data, nil
+}
+
+// quotedValue matches the values net/http quotes inside an error, such as a
+// malformed redirect target or proxy setting.
+var quotedValue = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// downloadError keeps the reason and drops the addresses: job results and logs
+// are stored, and a presigned URL works for whoever reads it.
+func downloadError(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	if text := err.Error(); quotedValue.MatchString(text) {
+		err = errors.New(quotedValue.ReplaceAllString(text, `"..."`))
+	}
+	return fmt.Errorf("download: %w", err)
 }
 
 // writeCacheFile renames a temp file into place so a concurrent execution in

@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,6 +138,58 @@ func TestScanParamsCustomTemplatesDropFilters(t *testing.T) {
 	}
 	if p.idMode {
 		t.Errorf("idMode = true, want false")
+	}
+}
+
+// Errors of a failed download carry the reason, not the address.
+func TestDownloadTemplateErrorText(t *testing.T) {
+	prev := loopbackFallbackHost
+	loopbackFallbackHost = "127.0.0.1"
+	t.Cleanup(func() { loopbackFallbackHost = prev })
+	const query = "?X-Amz-Credential=AKIAEXAMPLE&X-Amz-Signature=deadbeef"
+	closed := httptest.NewServer(nil)
+	closed.Close()
+	badRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://127.0.0.1:bad"+query)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer badRedirect.Close()
+	redirectToClosed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, closed.URL+"/t.yaml"+query, http.StatusFound)
+	}))
+	defer redirectToClosed.Close()
+
+	for name, tc := range map[string]struct{ url, want string }{
+		"closed port":        {closed.URL + "/t.yaml" + query, "connection refused"},
+		"unparseable":        {"http://127.0.0.1:bad" + query, "invalid port"},
+		"control character":  {"http://127.0.0.1/\x7f" + query, "invalid control character"},
+		"bad redirect":       {badRedirect.URL + "/t.yaml" + query, "Location"},
+		"redirect to closed": {redirectToClosed.URL + "/t.yaml" + query, "connection refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := downloadTemplate(context.Background(), tc.url)
+			if err == nil {
+				t.Fatal("want error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %q, want the reason %q", err, tc.want)
+			}
+			for _, part := range []string{"X-Amz", "deadbeef", "AKIAEXAMPLE", "?"} {
+				if strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, must not contain %q", err, part)
+				}
+			}
+		})
+	}
+}
+
+func TestDownloadErrorOmitsQuotedValues(t *testing.T) {
+	err := downloadError(errors.New(`invalid proxy address "socks5h://oasm:s3cret@h:bad": parse "socks5h://oasm:s3cret@h:bad": invalid port ":bad" after host`))
+	if strings.Contains(err.Error(), "s3cret") || !strings.Contains(err.Error(), "invalid proxy address") {
+		t.Errorf("error = %q", err)
+	}
+	if err := downloadError(&url.Error{Op: "Get", URL: "http://h/?q", Err: context.Canceled}); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %q, want it to wrap context.Canceled", err)
 	}
 }
 
