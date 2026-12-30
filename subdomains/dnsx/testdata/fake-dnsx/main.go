@@ -156,6 +156,21 @@ func main() {
 		})
 		return
 	}
+	if mode == "inconsistent" {
+		// One type says the name does not exist while the others answer.
+		printLine(line{
+			Host: target,
+			A:    []string{"93.184.216.34"},
+			Raw: rawWith(func(qtype string) string {
+				if qtype == "A" {
+					return "NXDOMAIN"
+				}
+				return "NOERROR"
+			}),
+			StatusCode: "NOERROR",
+		})
+		return
+	}
 
 	// Default: all seven types answer NOERROR with the full record set.
 	// Noise around the answer must never become findings: unrelated and

@@ -148,6 +148,7 @@ func TestExecute_UnusableOrPartialOutputIsRetryable(t *testing.T) {
 		{"partial", "NS (SERVFAIL)"},
 		{"partial-a", "A (SERVFAIL)"},
 		{"soaonly", "no usable DNS records"},
+		{"inconsistent", "inconsistent DNS status"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.mode, func(t *testing.T) {
