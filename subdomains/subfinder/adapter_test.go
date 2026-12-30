@@ -434,6 +434,29 @@ func TestExecute_InvalidCompositeCredentialIsFatalAndNotEchoed(t *testing.T) {
 	}
 }
 
+// Provider values must reach their source as written, so $ is not accepted.
+func TestExecute_ProviderValueWithDollarIsFatalAndNotEchoed(t *testing.T) {
+	for field, value := range map[string]string{
+		"shodanApiKey":     "$topsecret",
+		"githubApiKey":     "good-key, a $topsecret",
+		"netlasApiKey":     `"$topsecret"`,
+		"fofaCredential":   "$topsecret:key",
+		"censysCredential": "pat:$topsecret",
+	} {
+		t.Run(field, func(t *testing.T) {
+			subArgs := filepath.Join(t.TempDir(), "sub.json")
+			t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+			_, err := runWithConfig(t, "default", map[string]string{field: value})
+			if err == nil || !strings.HasPrefix(err.Error(), "fatal: subfinder: "+field+": ") || strings.Contains(err.Error(), "topsecret") {
+				t.Fatalf("want a fatal %s error without the value, got %v", field, err)
+			}
+			if _, statErr := os.Stat(subArgs); !os.IsNotExist(statErr) {
+				t.Error("subfinder must not start for a rejected value")
+			}
+		})
+	}
+}
+
 func TestExecute_BlankProviderFieldsUseDefaultPath(t *testing.T) {
 	subArgs := filepath.Join(t.TempDir(), "sub.json")
 	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)

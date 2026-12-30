@@ -295,6 +295,12 @@ func writeProviderConfig(ctx context.Context) (string, []string, func(), error) 
 // parseProviderField normalizes one config field into provider-config.yaml
 // values. Errors never include the supplied value, only the expected format.
 func parseProviderField(f providerKeyField, raw string) ([]string, error) {
+	// subfinder expands $NAME words when it reads the provider config, so a
+	// value with a $ might not reach the source as written. No provider's keys
+	// contain one.
+	if strings.Contains(raw, "$") {
+		return nil, errors.New("must not contain $")
+	}
 	tokens := splitCredentialTokens(raw)
 	switch f.format {
 	case formatAPIKeys:
