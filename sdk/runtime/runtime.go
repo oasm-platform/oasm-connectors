@@ -182,6 +182,11 @@ func (r *Runtime) Run(ctx context.Context) (err error) {
 	client := pb.NewConnectorServiceClient(conn)
 	stream, err := client.Connect(ctx)
 	if err != nil {
+		if tlsEnabled {
+			// In TLS 1.3 the client finishes the handshake before the Worker checks
+			// its certificate, so a rejection may only show up as a broken pipe.
+			return fmt.Errorf("retryable: open connect stream over mTLS (a dropped connection can mean the worker rejected the client certificate, WORKER_TLS_CERT): %w", err)
+		}
 		return fmt.Errorf("retryable: open connect stream: %w", err)
 	}
 

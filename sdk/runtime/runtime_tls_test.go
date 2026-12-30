@@ -206,8 +206,9 @@ func TestRunMissingTLSVarFallsBackToPlaintext(t *testing.T) {
 }
 
 // TestRunMTLSWrongClientCertReturnsClearError — the connector cert is signed by
-// a CA the worker does not trust; the handshake must fail and Run must surface
-// a TLS error instead of hanging or silently falling back to plaintext.
+// a CA the worker does not trust; Run must point at the certificate instead of
+// hanging or silently falling back to plaintext, even when the connection drops
+// before the worker's TLS alert is read.
 func TestRunMTLSWrongClientCertReturnsClearError(t *testing.T) {
 	workerPKI := newTestCA(t)
 	roguePKI := newTestCA(t) // cert here is signed by an unknown CA
@@ -231,8 +232,8 @@ func TestRunMTLSWrongClientCertReturnsClearError(t *testing.T) {
 		t.Fatal("Run returned nil, want an mTLS handshake error")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "tls") && !strings.Contains(msg, "handshake") {
-		t.Errorf("Run error = %q, want it to mention the TLS handshake failure", msg)
+	if !strings.HasPrefix(msg, "retryable: ") || !strings.Contains(msg, "WORKER_TLS_CERT") {
+		t.Errorf("Run error = %q, want a retryable error naming WORKER_TLS_CERT", msg)
 	}
 
 	select {
