@@ -42,6 +42,21 @@ config: # matches configSchema in manifest.yaml
 templates; it needs outbound access to a public interactsh server. Set it to
 `false` in air-gapped environments (OOB templates then return nothing).
 
+## Egress
+
+Inside the worker's internal network nuclei reaches targets only through the
+worker proxy. `ALL_PROXY` (SOCKS5) is used when set, because nuclei tunnels
+network, ssl, dns, javascript and websocket templates only over SOCKS;
+`HTTPS_PROXY`/`HTTP_PROXY` is the fallback and carries http templates only.
+
+- Names are resolved by the SDK's DNS forwarder (DNS over TCP through the proxy).
+- `dns` templates query `OASM_DNS_RESOLVERS` over TCP through the proxy, or
+  nuclei's public defaults (1.1.1.1, 8.8.8.8, ...) when it is unset.
+- Not proxied by nuclei v3.11.1 (fastdialer v0.5.14 ignores the proxy there):
+  UDP, and TLS opened by a `tls://` network host or a javascript `OpenTLS`/`ldaps`
+  call. Those find nothing on the internal network. TLS is fixed in fastdialer
+  v0.6.0, which needs a newer nuclei.
+
 ## Deployment
 
 ### Docker

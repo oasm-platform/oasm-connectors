@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
-	httphelper "github.com/oasm-platform/oasm-connectors/sdk/http"
 	"github.com/projectdiscovery/hmap/store/hybrid"
 	"github.com/projectdiscovery/httpx/common/httpx"
 	nuclei "github.com/projectdiscovery/nuclei/v3/lib"
 	nucleiOutput "github.com/projectdiscovery/nuclei/v3/pkg/output"
+	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/protocolstate"
+	"github.com/projectdiscovery/nuclei/v3/pkg/types"
 	nucleiUtils "github.com/projectdiscovery/nuclei/v3/pkg/utils"
 )
 
@@ -126,7 +127,7 @@ func scanParams(cfg Config, dir string) params {
 // sdkOptions converts resolved params into nuclei SDK option functions.
 // HostConcurrency is hardcoded to 25, matching BulkSize default from
 // pkg/types/types.go DefaultOptions() (T1 spike confirmed).
-func sdkOptions(ctx context.Context, p params) []nuclei.NucleiSDKOptions {
+func sdkOptions(ctx context.Context, p params, proxy string) []nuclei.NucleiSDKOptions {
 	opts := []nuclei.NucleiSDKOptions{
 		nuclei.DisableUpdateCheck(),
 		nuclei.WithTemplatesOrWorkflows(nuclei.TemplateSources{Templates: p.templates}),
@@ -146,7 +147,7 @@ func sdkOptions(ctx context.Context, p params) []nuclei.NucleiSDKOptions {
 		ProbeConcurrency:              50,
 	}))
 	// nuclei ignores HTTP_PROXY; pass the worker's egress proxy explicitly.
-	if proxy := httphelper.ProxyOrEnv(""); proxy != "" {
+	if proxy != "" {
 		opts = append(opts, nuclei.WithProxy([]string{proxy}, false))
 	}
 	if p.noInteractsh {
@@ -161,6 +162,35 @@ func sdkOptions(ctx context.Context, p params) []nuclei.NucleiSDKOptions {
 		}))
 	}
 	return opts
+}
+
+// newEngine builds the engine with the worker's proxy, and returns that proxy
+// when it is a SOCKS one.
+func newEngine(ctx context.Context, p params, extra ...nuclei.NucleiSDKOptions) (engine *nuclei.NucleiEngine, socksProxy string, err error) {
+	proxy, socks, err := egressProxy()
+	if err != nil {
+		return nil, "", err
+	}
+	base := types.DefaultOptions()
+	if socks {
+		socksProxy = proxy
+		resolver, err := localResolver()
+		if err != nil {
+			return nil, "", err
+		}
+		base.InternalResolversList = []string{resolver}
+	}
+	opts := append([]nuclei.NucleiSDKOptions{nuclei.WithOptions(base)}, sdkOptions(ctx, p, proxy)...)
+	engine, err = nuclei.NewNucleiEngineCtx(ctx, append(opts, extra...)...)
+	if err != nil {
+		return nil, "", fmt.Errorf("nuclei engine: %w", err)
+	}
+	if socks {
+		// The dialer has its resolver by now; dns templates read the list when
+		// they are loaded.
+		engine.Options().InternalResolversList = dnsTemplateResolvers()
+	}
+	return engine, socksProxy, nil
 }
 
 // Validate is intentionally a no-op: inputs are validated upstream by the
@@ -215,16 +245,28 @@ func (a *NucleiAdapter) Execute(ctx context.Context, inputs map[string]any, out 
 	// are only the scan source.
 	nuclei.DefaultConfig.SetTemplatesDir(dir)
 
-	engine, err := nuclei.NewNucleiEngineCtx(ctx, sdkOptions(ctx, p)...)
+	engine, socksProxy, err := newEngine(ctx, p)
 	if err != nil {
-		return fmt.Errorf("nuclei engine: %w", err)
+		return err
 	}
 	defer engine.Close()
+	mapEvent := resultEventToFinding
+	if socksProxy != "" {
+		dialer := protocolstate.GetDialersWithId(engine.Options().ExecutionId).Fastdialer
+		mapEvent = func(ev *nucleiOutput.ResultEvent) (connector.Finding, error) {
+			f, err := resultEventToFinding(ev)
+			// Behind SOCKS nuclei records the proxy's address as the dialed one.
+			if f.IP != "" {
+				f.IP = targetIP(dialer, f.Host)
+			}
+			return f, err
+		}
+	}
 
 	engine.Options().FollowRedirects = p.followRedirects
 	engine.LoadTargets([]string{target}, false)
 	if !strings.Contains(target, "://") {
-		if hm := probeHTTPInput(target); hm != nil {
+		if hm := probeHTTPInput(target, socksProxy); hm != nil {
 			defer hm.Close()
 			engine.GetExecuterOptions().InputHelper.InputsHTTP = hm
 		}
@@ -234,7 +276,7 @@ func (a *NucleiAdapter) Execute(ctx context.Context, inputs map[string]any, out 
 	defer func() { log.Printf("nuclei: done findings=%d skipped=%d", findings, skipped) }()
 
 	scanErr := engine.ExecuteCallbackWithCtx(ctx, func(ev *nucleiOutput.ResultEvent) {
-		sent, err := emitFinding(ctx, ev, out, resultEventToFinding)
+		sent, err := emitFinding(ctx, ev, out, mapEvent)
 		if err != nil {
 			return
 		}
@@ -269,8 +311,10 @@ func (a *NucleiAdapter) Execute(ctx context.Context, inputs map[string]any, out 
 // scheme that answers so http templates use it, while the bare host stays the
 // input for dns/ssl/network templates. Nil on a miss — nuclei then falls back
 // to https:// for http templates, as before.
-func probeHTTPInput(target string) *hybrid.HybridMap {
+// Without a SOCKS proxy httpx takes the HTTP one from the environment.
+func probeHTTPInput(target, socksProxy string) *hybrid.HybridMap {
 	opts := httpx.DefaultOptions
+	opts.Proxy = socksProxy
 	opts.Timeout = 5 * time.Second // same as the SDK's own probe client
 	client, err := httpx.New(&opts)
 	if err != nil {

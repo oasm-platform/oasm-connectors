@@ -36,6 +36,7 @@ func setupLoopbackEnv(t *testing.T, tmplDir string) {
 	// Interactsh defaults on (prod parity with the CLI); tests must stay
 	// hermetic, so opt out explicitly here.
 	t.Setenv("OASM_CONFIG", `{"interactsh":false}`)
+	t.Setenv("ALL_PROXY", "")
 }
 
 // TestExecute_LoopbackScan proves the in-process nuclei engine scans a local
