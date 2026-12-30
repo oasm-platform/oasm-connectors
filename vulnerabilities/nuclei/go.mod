@@ -8,6 +8,8 @@ require (
 	github.com/gobwas/ws v1.4.0
 	github.com/miekg/dns v1.1.72
 	github.com/projectdiscovery/fastdialer v0.5.14
+	github.com/projectdiscovery/goja v0.0.0-20260618133720-acb73e419534
+	github.com/projectdiscovery/goja_nodejs v0.0.0-20260618132410-8519f75f703d
 	github.com/projectdiscovery/hmap v0.0.101
 	github.com/projectdiscovery/httpx v1.10.0
 	github.com/projectdiscovery/nuclei/v3 v3.11.1
@@ -271,8 +273,6 @@ require (
 	github.com/projectdiscovery/freeport v0.0.7 // indirect
 	github.com/projectdiscovery/gcache v0.0.0-20241015120333-12546c6e3f4c // indirect
 	github.com/projectdiscovery/goflags v0.1.75 // indirect
-	github.com/projectdiscovery/goja v0.0.0-20260618133720-acb73e419534 // indirect
-	github.com/projectdiscovery/goja_nodejs v0.0.0-20260618132410-8519f75f703d // indirect
 	github.com/projectdiscovery/gologger v1.1.71 // indirect
 	github.com/projectdiscovery/gostruct v0.0.2 // indirect
 	github.com/projectdiscovery/govaluate v0.0.0-20260615100919-5ee2581bbf7e // indirect
