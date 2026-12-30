@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/projectdiscovery/fastdialer/fastdialer"
 	"github.com/projectdiscovery/hmap/store/hybrid"
 	"github.com/projectdiscovery/httpx/common/httpx"
 	nuclei "github.com/projectdiscovery/nuclei/v3/lib"
@@ -173,12 +174,26 @@ func newEngine(ctx context.Context, p params, extra ...nuclei.NucleiSDKOptions) 
 	}
 	base := types.DefaultOptions()
 	if socks {
-		socksProxy = proxy
 		resolver, err := localResolver()
 		if err != nil {
 			return nil, "", err
 		}
 		base.InternalResolversList = []string{resolver}
+		dialer, resolved, err := socksDialer(ctx, proxy)
+		if err != nil {
+			return nil, "", err
+		}
+		// Not WithProxy: nuclei's own SOCKS transport for http templates keeps
+		// the first host's TLS server name when a redirect leads to another
+		// host. As the "HTTP" proxy the URL goes to net/http, which does it right.
+		socksProxy, proxy = resolved, ""
+		base.AliveHttpProxy, base.ProxyInternal = socksProxy, true
+		// The engine copies these when it is created.
+		// fastdialer would dial a target the proxy refused again, without the
+		// proxy. It also wants DISABLE_ZTLS_FALLBACK=true (see the Dockerfile).
+		fastdialer.DefaultOptions.DisableZtlsFallback = true
+		fastdialer.DefaultOptions.ProxyDialer = &dialer
+		defer func() { fastdialer.DefaultOptions.ProxyDialer = nil }()
 	}
 	opts := append([]nuclei.NucleiSDKOptions{nuclei.WithOptions(base)}, sdkOptions(ctx, p, proxy)...)
 	engine, err = nuclei.NewNucleiEngineCtx(ctx, append(opts, extra...)...)
@@ -189,6 +204,7 @@ func newEngine(ctx context.Context, p params, extra ...nuclei.NucleiSDKOptions) 
 		// The dialer has its resolver by now; dns templates read the list when
 		// they are loaded.
 		engine.Options().InternalResolversList = dnsTemplateResolvers()
+		engine.Options().AliveSocksProxy = socksProxy // for dns templates
 	}
 	return engine, socksProxy, nil
 }
@@ -295,6 +311,12 @@ func (a *NucleiAdapter) Execute(ctx context.Context, inputs map[string]any, out 
 			return fmt.Errorf("nuclei scan: no targets available")
 		}
 		return fmt.Errorf("nuclei scan: %w", scanErr)
+	}
+
+	// nuclei skips the templates that need an address it cannot look up, and
+	// says nothing.
+	if socksProxy != "" && dnsForwarder.stats.Outage(ctx) {
+		return errors.New("retryable: nuclei: no DNS resolver answered, results may be incomplete")
 	}
 
 	// A reachable target never produces zero findings AND skipped events:

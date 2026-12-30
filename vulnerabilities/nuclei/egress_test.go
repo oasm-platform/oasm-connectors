@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gobwas/ws"
@@ -32,6 +34,8 @@ import (
 const (
 	scanHost = "scan.oasm.test"
 	scanIP   = "127.0.0.2"
+	// redirectHost is where the target redirects to.
+	redirectHost = "www.oasm.test"
 )
 
 // socksStandIn is a SOCKS5 proxy with username/password that counts CONNECTs.
@@ -85,7 +89,8 @@ func (s *socksStandIn) serve(c net.Conn, user, pass string) {
 	s.dials[port]++
 	s.mu.Unlock()
 
-	if host != scanHost && host != scanIP {
+	// Like the worker it refuses internal addresses, its own included.
+	if host != scanHost && host != redirectHost && host != scanIP {
 		_, _ = c.Write([]byte{5, 2, 0, 1, 0, 0, 0, 0, 0, 0})
 		return
 	}
@@ -365,5 +370,137 @@ func TestEgressProxy(t *testing.T) {
 				t.Fatalf("unexpected detail in %v", err)
 			}
 		})
+	}
+}
+
+// nuclei says nothing when it cannot resolve the target: the templates that
+// need the address are skipped, which must not look like a clean scan.
+func TestExecute_DNSOutageBehindSOCKS(t *testing.T) {
+	silent := func(t *testing.T) string {
+		return scanIP + ":" + portOf(t, serveTCP(t, func(c net.Conn) { _, _ = io.Copy(io.Discard, c) }))
+	}
+	for name, tc := range map[string]struct {
+		resolvers func(t *testing.T, good string) string
+		wantErr   bool
+	}{
+		"first resolver silent": {func(t *testing.T, good string) string { return silent(t) + "," + good }, false},
+		"no resolver answers":   {func(t *testing.T, _ string) string { return silent(t) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.NotFoundHandler())
+			defer srv.Close()
+			dir := t.TempDir()
+			setupLoopbackEnv(t, dir)
+			useSOCKS(t)
+			t.Setenv("OASM_DNS_RESOLVERS", tc.resolvers(t, os.Getenv("OASM_DNS_RESOLVERS")))
+			port := portOf(t, srv.Listener.Addr().String())
+			writeTemplate(t, dir, "ssl.yaml", fmt.Sprintf(`id: outage-ssl
+info: {name: ssl, author: t, severity: info}
+ssl:
+  - address: "{{Host}}:%s"
+    matchers: [{type: dsl, dsl: ["contains(tls_version, 'tls')"]}]
+`, port))
+			out := make(chan connector.Finding, 64)
+			err := (&NucleiAdapter{}).Execute(context.Background(), map[string]any{"target": scanHost + ":" + port}, out)
+			if tc.wantErr {
+				if err == nil || !strings.HasPrefix(err.Error(), "retryable: nuclei: no DNS resolver answered") {
+					t.Fatalf("want the no-resolver error, got %v", err)
+				}
+			} else if err != nil || len(out) != 1 {
+				t.Fatalf("want 1 finding, got %d, %v", len(out), err)
+			}
+		})
+	}
+}
+
+// The TLS server name must follow a redirect to another host.
+func TestExecute_RedirectToAnotherHTTPSHost(t *testing.T) {
+	cert := httptest.NewTLSServer(nil)
+	defer cert.Close()
+	var sniB atomic.Value
+	sniB.Store("")
+	serveTLS := func(want, reply string, rec *atomic.Value) string {
+		return serveTCP(t, func(c net.Conn) {
+			tc := tls.Server(c, &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+				if rec != nil {
+					rec.Store(h.ServerName)
+				}
+				if h.ServerName != want {
+					return nil, fmt.Errorf("unrecognized name %q", h.ServerName)
+				}
+				return &cert.TLS.Certificates[0], nil
+			}})
+			if _, err := http.ReadRequest(bufio.NewReader(tc)); err == nil {
+				_, _ = io.WriteString(tc, reply)
+			}
+		})
+	}
+	b := portOf(t, serveTLS(redirectHost, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\noasm-final", &sniB))
+	a := portOf(t, serveTLS("scan.oasm.test", "HTTP/1.1 302 Found\r\nLocation: https://www.oasm.test:"+b+"/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", nil))
+	dir := t.TempDir()
+	setupLoopbackEnv(t, dir)
+	useSOCKS(t)
+	writeTemplate(t, dir, "r.yaml", `id: redir
+info: {name: redir, author: x, severity: info}
+http:
+  - method: GET
+    path: ["{{BaseURL}}"]
+    redirects: true
+    max-redirects: 3
+    matchers: [{type: word, words: ["oasm-final"]}]
+`)
+	if f := scan(t, dir, "https://scan.oasm.test:"+a); len(f) != 1 {
+		t.Errorf("redirect target not reached, it saw the server name %q", sniB.Load())
+	}
+}
+
+// The proxy refuses the target; a listener on the target's real address counts
+// connections that arrive without the proxy.
+func TestExecute_RefusedTargetIsNotDialedDirectly(t *testing.T) {
+	const env = "DISABLE_ZTLS_FALLBACK" // read once, when the process starts
+	if os.Getenv(env) == "" {
+		if image, err := os.ReadFile("Dockerfile"); err != nil || !strings.Contains(string(image), "ENV "+env+"=true") {
+			t.Fatalf("the image does not set %s (%v)", env, err)
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), env+"=true")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	ln, err := net.Listen("tcp", scanIP+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var direct atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			direct.Add(1)
+			c.Close()
+		}
+	}()
+	port := portOf(t, ln.Addr().String())
+	dir := t.TempDir()
+	setupLoopbackEnv(t, dir)
+	proxy, _ := useSOCKS(t) // dials 127.0.0.1:port, nothing there: replies "refused"
+	writeTemplate(t, dir, "n.yaml", `id: n
+info: {name: n, author: x, severity: info}
+tcp:
+  - host: ["{{Host}}:`+port+`"]
+    inputs: [{data: "hello"}]
+    matchers: [{type: word, words: ["x"]}]
+`)
+	scan(t, dir, scanHost)
+	if proxy.dialed(port) == 0 {
+		t.Error("the proxy was not asked")
+	}
+	if direct.Load() > 0 {
+		t.Errorf("%d connection(s) reached the target around the proxy that refused it", direct.Load())
 	}
 }

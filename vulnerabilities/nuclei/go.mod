@@ -13,6 +13,7 @@ require (
 	github.com/projectdiscovery/hmap v0.0.101
 	github.com/projectdiscovery/httpx v1.10.0
 	github.com/projectdiscovery/nuclei/v3 v3.11.1
+	golang.org/x/net v0.62.0
 )
 
 require (
@@ -381,7 +382,6 @@ require (
 	golang.org/x/crypto/openpgp v0.1.0-deprecated // indirect
 	golang.org/x/exp v0.0.0-20260527015227-08cc5374adb3 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect

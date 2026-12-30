@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/oasm-platform/oasm-connectors/sdk/dnsforward"
 	httphelper "github.com/oasm-platform/oasm-connectors/sdk/http"
 	"github.com/projectdiscovery/fastdialer/fastdialer"
+	netproxy "golang.org/x/net/proxy"
 )
 
 // egressProxy returns the worker proxy to hand to nuclei: ALL_PROXY (SOCKS5),
@@ -32,25 +34,64 @@ func egressProxy() (proxy string, socks bool, err error) {
 	return u.String(), true, nil
 }
 
+// viaSOCKS dials everything through the SOCKS proxy but the proxy itself:
+// nuclei uses one dialer for both.
+type viaSOCKS struct {
+	proxyAddr string // ip:port
+	socks     netproxy.Dialer
+}
+
+func (d viaSOCKS) Dial(network, addr string) (net.Conn, error) {
+	if addr == d.proxyAddr {
+		return net.DialTimeout(network, addr, fastdialer.DefaultOptions.DialerTimeout)
+	}
+	return d.socks.Dial(network, addr)
+}
+
+// socksDialer checks that the proxy answers and returns the dialer and the
+// proxy URL with its host resolved: nuclei would ask the DNS forwarder, which
+// does not know internal names.
+func socksDialer(ctx context.Context, proxy string) (netproxy.Dialer, string, error) {
+	u, err := url.Parse(proxy)
+	if err != nil {
+		return nil, "", errors.New("fatal: nuclei: ALL_PROXY must be a socks5 or socks5h proxy URL")
+	}
+	direct := &net.Dialer{Timeout: fastdialer.DefaultOptions.DialerTimeout}
+	conn, err := direct.DialContext(ctx, "tcp", u.Host)
+	if err != nil {
+		return nil, "", fmt.Errorf("retryable: nuclei: worker proxy: %w", err)
+	}
+	_ = conn.Close()
+	u.Host = conn.RemoteAddr().String()
+	socks, err := netproxy.FromURL(u, direct)
+	if err != nil {
+		return nil, "", fmt.Errorf("fatal: nuclei: worker proxy: %w", err)
+	}
+	return viaSOCKS{proxyAddr: u.Host, socks: socks}, u.String(), nil
+}
+
 // dnsForwarder is started once and kept for the life of the process: nuclei
 // caches a DNS client with its address across the executions of a warm container.
 var dnsForwarder struct {
 	sync.Mutex
-	addr string
+	addr  string
+	stats dnsforward.Stats
 }
 
 // localResolver returns the address of the DNS forwarder. nuclei resolves names
 // itself even behind a SOCKS proxy, and the container has no DNS of its own.
+// The stats cover the lookups from this call on.
 func localResolver() (string, error) {
 	dnsForwarder.Lock()
 	defer dnsForwarder.Unlock()
 	if dnsForwarder.addr == "" {
-		addr, err := dnsforward.Start(context.Background(), dnsforward.Config{Listen: "127.0.0.1:0"})
+		addr, err := dnsforward.Start(context.Background(), dnsforward.Config{Listen: "127.0.0.1:0", Stats: &dnsForwarder.stats})
 		if err != nil {
 			return "", fmt.Errorf("retryable: nuclei: start dns forwarder: %w", err)
 		}
 		dnsForwarder.addr = addr
 	}
+	dnsForwarder.stats.Reset()
 	return dnsForwarder.addr, nil
 }
 
