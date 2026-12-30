@@ -314,10 +314,15 @@ func (a *NucleiAdapter) Execute(ctx context.Context, inputs map[string]any, out 
 		return fmt.Errorf("nuclei scan: %w", scanErr)
 	}
 
-	// nuclei skips the templates that need an address it cannot look up, and
-	// says nothing.
-	if socksProxy != "" && dnsForwarder.stats.Outage(ctx) {
-		return errors.New("retryable: nuclei: no DNS resolver answered, results may be incomplete")
+	// nuclei says nothing about templates it skipped because the proxy was gone
+	// or an address could not be looked up.
+	if socksProxy != "" {
+		if _, _, err := socksDialer(ctx, socksProxy); err != nil {
+			return fmt.Errorf("%w, results may be incomplete", err)
+		}
+		if dnsForwarder.stats.Outage(ctx) {
+			return errors.New("retryable: nuclei: no DNS resolver answered, results may be incomplete")
+		}
 	}
 
 	// A reachable target never produces zero findings AND skipped events:

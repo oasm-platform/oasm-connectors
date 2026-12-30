@@ -41,14 +41,19 @@ const (
 // socksStandIn is a SOCKS5 proxy with username/password that counts CONNECTs.
 type socksStandIn struct {
 	addr  string
+	stop  func() // refuses new connections from here on
 	mu    sync.Mutex
 	dials map[string]int
 }
 
 func newSOCKSStandIn(t *testing.T, user, pass string) *socksStandIn {
 	t.Helper()
-	s := &socksStandIn{dials: map[string]int{}}
-	s.addr = serveTCP(t, func(c net.Conn) { s.serve(c, user, pass) })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &socksStandIn{addr: ln.Addr().String(), stop: func() { _ = ln.Close() }, dials: map[string]int{}}
+	serveOn(t, ln, func(c net.Conn) { s.serve(c, user, pass) })
 	return s
 }
 
@@ -118,6 +123,11 @@ func serveTCP(t *testing.T, handle func(net.Conn)) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	serveOn(t, ln, handle)
+	return ln.Addr().String()
+}
+
+func serveOn(t *testing.T, ln net.Listener, handle func(net.Conn)) {
 	t.Cleanup(func() { ln.Close() })
 	go func() {
 		for {
@@ -128,7 +138,6 @@ func serveTCP(t *testing.T, handle func(net.Conn)) string {
 			go func() { defer c.Close(); handle(c) }()
 		}
 	}()
-	return ln.Addr().String()
 }
 
 func portOf(t *testing.T, addr string) string {
@@ -502,5 +511,27 @@ tcp:
 	}
 	if direct.Load() > 0 {
 		t.Errorf("%d connection(s) reached the target around the proxy that refused it", direct.Load())
+	}
+}
+
+// An IP target needs no DNS, so only the proxy itself tells that it was lost.
+func TestExecute_ProxyLostPartWayIsRetryable(t *testing.T) {
+	var proxy *socksStandIn
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { proxy.stop() }))
+	defer srv.Close()
+	dir := t.TempDir()
+	setupLoopbackEnv(t, dir)
+	proxy, _ = useSOCKS(t)
+	writeTemplate(t, dir, "h.yaml", `id: h
+info: {name: h, author: t, severity: info}
+http:
+  - method: GET
+    path: ["{{BaseURL}}"]
+    matchers: [{type: status, status: [200]}]
+`)
+	target := "http://" + scanIP + ":" + portOf(t, srv.Listener.Addr().String())
+	err := (&NucleiAdapter{}).Execute(context.Background(), map[string]any{"target": target}, make(chan connector.Finding, 64))
+	if err == nil || !strings.HasPrefix(err.Error(), "retryable: nuclei: worker proxy") {
+		t.Fatalf("want the lost proxy, got %v", err)
 	}
 }
