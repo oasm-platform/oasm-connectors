@@ -59,6 +59,9 @@ func TestHostOf(t *testing.T) {
 func TestSingleHost(t *testing.T) {
 	cases := []struct{ in, want, wantErr string }{
 		{in: "example.com", want: "example.com"},
+		{in: "example.com.", want: "example.com"},
+		{in: "https://example.com./path", want: "example.com"},
+		{in: "example.com.:443", want: "example.com"},
 		{in: " 203.0.113.10 ", want: "203.0.113.10"},
 		{in: "[2001:db8::1]", want: "[2001:db8::1]"},
 		{in: "https://example.com/a/b?x=1", want: "example.com"},
@@ -74,6 +77,10 @@ func TestSingleHost(t *testing.T) {
 		{in: "AS13335", wantErr: "invalid target"},
 		{in: "as13335", wantErr: "invalid target"},
 		{in: "https://AS13335", wantErr: "invalid target"},
+		{in: "AS64500.", wantErr: "invalid target"},
+		{in: "AS-1", wantErr: "invalid target"},
+		{in: "AS-1.", wantErr: "invalid target"},
+		{in: "https://AS-1./", wantErr: "invalid target"},
 		// IPv4 range forms (nmap/naabu expand them).
 		{in: "10.0.0.1-50", wantErr: "invalid target"},
 		{in: "10.0.0.1-10.0.0.50", wantErr: "invalid target"},
