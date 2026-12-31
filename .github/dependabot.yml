@@ -24,6 +24,7 @@ updates:
       - /ports_scanner/rustscan
       - /sca/trivy
       - /secrets/gitleaks
+      - /subdomains/dnsx
       - /subdomains/subfinder
       - /url_discovery/arjun
       - /url_discovery/dirsearch
@@ -63,6 +64,7 @@ updates:
       - /ports_scanner/rustscan
       - /sca/trivy
       - /secrets/gitleaks
+      - /subdomains/dnsx
       - /subdomains/subfinder
       - /url_discovery/arjun
       - /url_discovery/dirsearch
