@@ -13,7 +13,7 @@ import (
 var queriedTypes = []string{"A", "AAAA", "CNAME", "MX", "NS", "SOA", "TXT"}
 
 // dnsxLine is the subset of a `dnsx -json -raw` record this connector reads.
-// SOA is an array of objects in dnsx v1.2.3; every other type is a string
+// SOA is an array of objects in dnsx v1.3.1; every other type is a string
 // array. Raw holds the text of every response, including failed attempts,
 // which is how per-question-type status is recovered (status_code only
 // reflects the last response, and dnsx queries NS last).
@@ -204,9 +204,9 @@ func isDanglingCNAME(statuses map[string][]string) bool {
 // parseDnsxLine turns one JSON line into the normalized host, its status,
 // raw responses and record map (uppercase type keys, only types that have
 // records). SOA is flattened the same way subfinder flattens it: each SOA
-// record contributes its primary NS, then its mailbox. A parent-zone SOA that
-// dnsx parsed from the authority section is dropped; only a SOA whose owner
-// name is the target itself belongs to the host. Values are de-duplicated per
+// record contributes its primary NS, then its mailbox. An SOA reached through
+// an alias is dropped; only a SOA whose owner name is the target itself belongs
+// to the host. Values are de-duplicated per
 // type, order kept.
 func parseDnsxLine(line []byte) (dnsxResult, error) {
 	var l dnsxLine
@@ -251,10 +251,13 @@ func dedupe(in []string) []string {
 	return out
 }
 
-// buildDnsxArgs makes dnsx query only the explicitly requested record types
-// against the local forwarder. -raw is required for per-type status validation
+// buildDnsxArgs makes dnsx query exactly queriedTypes against the local
+// forwarder. They are selected as -recon (all types) minus the others, not one
+// by one: since v1.3.0 dnsx prints nothing for a name without any selected
+// record, which would hide NXDOMAIN and failed lookups, and only -recon turns
+// that filter off. -raw is required for per-type status validation
 // (status_code alone is the last response's status); -duc disables the update
 // check and -silent keeps the JSON stream clean.
 func buildDnsxArgs(resolver string) []string {
-	return []string{"-duc", "-silent", "-json", "-raw", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-r", resolver}
+	return []string{"-duc", "-silent", "-json", "-raw", "-recon", "-exclude-type", "axfr,caa,ptr,srv", "-r", resolver}
 }

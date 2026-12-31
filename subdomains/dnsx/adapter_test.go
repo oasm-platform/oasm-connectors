@@ -125,7 +125,7 @@ func TestExecute_EmitsOneNormalizedFinding(t *testing.T) {
 	if err := json.Unmarshal(raw, &args); err != nil {
 		t.Fatal(err)
 	}
-	wantFlags := []string{"-duc", "-silent", "-json", "-raw", "-a", "-aaaa", "-cname", "-mx", "-ns", "-soa", "-txt", "-r"}
+	wantFlags := []string{"-duc", "-silent", "-json", "-raw", "-recon", "-exclude-type", "axfr,caa,ptr,srv", "-r"}
 	if len(args) != len(wantFlags)+1 || !slices.Equal(args[:len(wantFlags)], wantFlags) || !strings.HasPrefix(args[len(args)-1], "127.0.0.1:") {
 		t.Errorf("dnsx argv = %v, want %v plus a 127.0.0.1 forwarder address", args, wantFlags)
 	}
@@ -214,6 +214,7 @@ func TestExecute_UnusableOrPartialOutputIsRetryable(t *testing.T) {
 		{"servfail", "DNS lookup failed"},
 		{"partial", "NS (SERVFAIL)"},
 		{"partial-a", "A (SERVFAIL)"},
+		{"nodata", "no usable DNS records"},
 		{"soaonly", "no usable DNS records"},
 		{"inconsistent", "inconsistent DNS status"},
 	}

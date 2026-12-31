@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
 // fake-dnsx mimics `dnsx -json -raw`: it reads names from stdin and prints one
-// JSON record per resolved name. Shapes follow dnsx v1.2.3 output. FAKE_MODE
+// JSON record per resolved name. Shapes follow dnsx v1.3.1 output. FAKE_MODE
 // selects the scenario the adapter tests exercise.
 func main() {
 	if f := os.Getenv("FAKE_DNSX_ENV_FILE"); f != "" {
@@ -85,6 +86,12 @@ func main() {
 		StatusCode string   `json:"status_code,omitempty"`
 	}
 	printLine := func(v line) {
+		// Since v1.3.0 dnsx drops a name without any selected record, unless
+		// -recon is set.
+		empty := len(v.A)+len(v.AAAA)+len(v.CNAME)+len(v.MX)+len(v.NS)+len(v.TXT)+len(v.SOA) == 0
+		if empty && !slices.Contains(os.Args, "-recon") {
+			return
+		}
 		raw, _ := json.Marshal(v)
 		fmt.Println(string(raw))
 	}
@@ -105,10 +112,7 @@ func main() {
 
 	if mode == "nxdomain" {
 		printLine(line{
-			Host: target,
-			SOA: []soa{{
-				Name: parent, NS: "ns1.example.com", Mailbox: "hostmaster.example.com", Serial: 1,
-			}},
+			Host:       target,
 			Raw:        rawWith(func(string) string { return "NXDOMAIN" }),
 			StatusCode: "NXDOMAIN",
 		})
@@ -151,8 +155,17 @@ func main() {
 		})
 		return
 	}
+	if mode == "nodata" {
+		// A host that exists (NOERROR) but has no record of any type.
+		printLine(line{
+			Host:       target,
+			Raw:        rawWith(func(string) string { return "NOERROR" }),
+			StatusCode: "NOERROR",
+		})
+		return
+	}
 	if mode == "soaonly" {
-		// A host that exists (NOERROR) but has only the parent zone's SOA.
+		// The same, with only an SOA that belongs to another name.
 		printLine(line{
 			Host: target,
 			SOA: []soa{{
