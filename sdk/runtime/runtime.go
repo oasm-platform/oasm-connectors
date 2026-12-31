@@ -33,6 +33,13 @@ type Runtime struct {
 	// handler — hence the mutex.
 	cancelsMu sync.Mutex
 	cancels   map[string]context.CancelFunc
+
+	// sendMu serializes stream.Send: an aborted send may still be running when
+	// Done goes out, and grpc forbids concurrent sends on one stream.
+	sendMu sync.Mutex
+
+	// sendTimeout is the sendTimeout constant; a field so tests can shorten it.
+	sendTimeout time.Duration
 }
 
 // New creates a Runtime for the given Connector.
@@ -46,6 +53,8 @@ func New(c *connector.Connector) *Runtime {
 		conn:    c,
 		logger:  logging.New("runtime"),
 		cancels: make(map[string]context.CancelFunc),
+
+		sendTimeout: sendTimeout,
 	}
 }
 
@@ -62,6 +71,15 @@ func Main(name string, a connector.Adapter) {
 // stop after cancellation.
 // ponytail: fixed 30s; make configurable when workers report tail latencies.
 const sendTimeout = 30 * time.Second
+
+// hangupTimeout bounds the wait for the worker to close the stream after the
+// final Done of a process that is about to exit.
+const hangupTimeout = 5 * time.Second
+
+// errAdapterStuck marks an execution whose adapter outlived its cancellation.
+// Its goroutine cannot be stopped, so the process must exit instead of serving
+// another job beside it.
+var errAdapterStuck = errors.New("adapter did not stop")
 
 // Result batching: a batch is flushed at maxBatchFindings, before it would
 // exceed maxBatchBytes (well under the worker's 4 MiB gRPC default receive
@@ -114,7 +132,7 @@ func errOrNone(err error) string {
 // ExecuteJob the worker will never route): a connector only ever runs inside
 // a worker-managed container, and the worker always injects WORKER_GRPC_ADDR,
 // so a missing addr is a misconfiguration.
-func (r *Runtime) Run(ctx context.Context) error {
+func (r *Runtime) Run(ctx context.Context) (err error) {
 	cfg, err := env.Load()
 	if errors.Is(err, env.ErrWorkerAddrMissing) {
 		// No Worker endpoint: a connector must be started by the Worker, which
@@ -164,6 +182,11 @@ func (r *Runtime) Run(ctx context.Context) error {
 	client := pb.NewConnectorServiceClient(conn)
 	stream, err := client.Connect(ctx)
 	if err != nil {
+		if tlsEnabled {
+			// In TLS 1.3 the client finishes the handshake before the Worker checks
+			// its certificate, so a rejection may only show up as a broken pipe.
+			return fmt.Errorf("retryable: open connect stream over mTLS (a dropped connection can mean the worker rejected the client certificate, WORKER_TLS_CERT): %w", err)
+		}
 		return fmt.Errorf("retryable: open connect stream: %w", err)
 	}
 
@@ -226,7 +249,8 @@ func (r *Runtime) Run(ctx context.Context) error {
 		}
 	}()
 
-	// handleExecute goroutines report stream-fatal errors back to the loop.
+	// handleExecute goroutines report errors that end Run back to the loop,
+	// before they release execGate.
 	execErrCh := make(chan error, 8)
 
 	// One execution at a time per stream (worker MaxJobsPerContainer=1). The
@@ -237,12 +261,34 @@ func (r *Runtime) Run(ctx context.Context) error {
 	// On every exit path, stop the in-flight execution and wait for it: Run
 	// must not return while an execution still runs (its outcome would be
 	// logged, or lost, after the process may already be exiting). The wait is
-	// bounded: handleExecute gives up on the adapter after sendTimeout.
+	// bounded: handleExecute gives up on the adapter after sendTimeout. An
+	// adapter abandoned that way makes Run fail whatever ended it.
 	execsCtx, stopExecs := context.WithCancel(ctx)
 	defer func() {
 		stopExecs()
 		execGate <- struct{}{}
+		select {
+		case execErr := <-execErrCh:
+			if errors.Is(execErr, errAdapterStuck) {
+				err = execErr
+			}
+		default:
+		}
 	}()
+
+	// execFailed ends Run with an execution's error. After an abandoned adapter
+	// it first lets the worker hang up: closing the connection right behind
+	// Done could cost the worker that Done.
+	execFailed := func(execErr error) error {
+		if errors.Is(execErr, errAdapterStuck) {
+			select {
+			case <-recvErrCh:
+			case <-ctx.Done():
+			case <-time.After(hangupTimeout):
+			}
+		}
+		return execErr
+	}
 
 	for {
 		select {
@@ -262,11 +308,19 @@ func (r *Runtime) Run(ctx context.Context) error {
 				case <-ctx.Done():
 					return ctx.Err()
 				}
+				select {
+				case err := <-execErrCh:
+					<-execGate
+					return execFailed(err)
+				default:
+				}
 				go func() {
 					// The gate must be released on EVERY exit path: a stuck
 					// gate would wedge every later execution on this stream.
 					defer func() { <-execGate }()
-					execErrCh <- r.handleExecute(execsCtx, stream, m.Execute, inputs)
+					if err := r.handleExecute(execsCtx, stream, m.Execute, inputs); err != nil {
+						execErrCh <- err
+					}
 				}()
 
 			case *pb.WorkerMessage_Cancel:
@@ -289,9 +343,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 			return fmt.Errorf("retryable: recv: %w", err)
 
 		case err := <-execErrCh:
-			if err != nil {
-				return err
-			}
+			return execFailed(err)
 
 		case <-ctx.Done():
 			return ctx.Err()
@@ -318,9 +370,13 @@ func (r *Runtime) cancelExecution(execID string) {
 // goroutines on the same stream are not supported.
 func (r *Runtime) sendStreamMsg(abortCtx context.Context, stream pb.ConnectorService_ConnectClient, msg *pb.ConnectorMessage) error {
 	sendCh := make(chan error, 1)
-	go func() { sendCh <- stream.Send(msg) }()
+	go func() {
+		r.sendMu.Lock()
+		defer r.sendMu.Unlock()
+		sendCh <- stream.Send(msg)
+	}()
 
-	timer := time.NewTimer(sendTimeout)
+	timer := time.NewTimer(r.sendTimeout)
 	defer timer.Stop()
 
 	select {
@@ -329,7 +385,7 @@ func (r *Runtime) sendStreamMsg(abortCtx context.Context, stream pb.ConnectorSer
 	case <-abortCtx.Done():
 		return fmt.Errorf("send aborted: %w", abortCtx.Err())
 	case <-timer.C:
-		return fmt.Errorf("send result timeout after %s", sendTimeout)
+		return fmt.Errorf("send result timeout after %s", r.sendTimeout)
 	}
 }
 
@@ -459,11 +515,7 @@ func (r *Runtime) handleExecute(ctx context.Context, stream pb.ConnectorService_
 		if len(batch) == 0 {
 			return true
 		}
-		err := r.sendStreamMsg(execCtx, stream, &pb.ConnectorMessage{
-			Message: &pb.ConnectorMessage_Result{
-				Result: &pb.Result{ExecutionId: exec.ExecutionId, Findings: batch},
-			},
-		})
+		err := r.sendStreamMsg(execCtx, stream, resultMessage(exec.ExecutionId, batch...))
 		sent := len(batch)
 		batch, batchBytes = nil, 0
 		if err != nil {
@@ -483,9 +535,22 @@ func (r *Runtime) handleExecute(ctx context.Context, stream pb.ConnectorService_
 		return true
 	}
 
+	// Once the execution is cancelled the adapter has sendTimeout to stop,
+	// shared by this loop and the wait below: one that ignores its context
+	// never closes out.
+	cancelCh := execCtx.Done()
+	var stopC <-chan time.Time
+	var stopBy time.Time
+
 stream:
 	for {
 		select {
+		case <-cancelCh:
+			cancelCh = nil
+			stopBy = time.Now().Add(r.sendTimeout)
+			stopC = time.After(r.sendTimeout)
+		case <-stopC:
+			break stream
 		case f, ok := <-out:
 			if !ok {
 				flush()
@@ -498,6 +563,18 @@ stream:
 				cancel()
 				break stream
 			}
+			pf := toProtoFinding(f)
+			size := proto.Size(pf)
+			// grpc ends the whole stream when it refuses a message, so a finding
+			// that does not fit in one, even alone, must not reach Send. Only one
+			// above the batch cap can be that large.
+			if size > maxBatchBytes && proto.Size(resultMessage(exec.ExecutionId, pf)) > transport.MaxMessageBytes {
+				invalidErr = fmt.Errorf("fatal: finding %d %q is too large: %d bytes, a message holds %d", seen, logging.Truncate(f.Name, 100), size, transport.MaxMessageBytes)
+				execLog.Errorf("oversize finding dropped: %v", invalidErr)
+				flush()
+				cancel()
+				break stream
+			}
 			seen++
 			if firstFinding == "" {
 				firstFinding = renderFinding(f)
@@ -506,8 +583,6 @@ stream:
 			if len(preview) < findingPreviewLimit {
 				preview = append(preview, renderFinding(f))
 			}
-			pf := toProtoFinding(f)
-			size := proto.Size(pf)
 			if len(batch) > 0 && batchBytes+size > maxBatchBytes && !flush() {
 				break stream
 			}
@@ -535,12 +610,16 @@ stream:
 	// cannot hang the stream forever. Always awaited: the next execution must
 	// not start while this one is still running (the exec gate serializes
 	// process-global state such as the restored OASM_CONFIG).
-	var adapterErr error
+	if stopBy.IsZero() {
+		stopBy = time.Now().Add(r.sendTimeout)
+	}
+	var adapterErr, stuckErr error
 	select {
 	case adapterErr = <-errCh:
-	case <-time.After(sendTimeout):
-		adapterErr = fmt.Errorf("retryable: adapter did not stop within %s after cancellation", sendTimeout)
-		execLog.Errorf("adapter did not stop within %s; abandoning execution", sendTimeout)
+	case <-time.After(time.Until(stopBy)):
+		stuckErr = fmt.Errorf("retryable: %w within %s after cancellation", errAdapterStuck, r.sendTimeout)
+		adapterErr = stuckErr
+		execLog.Errorf("adapter did not stop within %s; abandoning execution", r.sendTimeout)
 	}
 
 	// An invalid finding outranks any adapter error: it is why the stream
@@ -573,7 +652,13 @@ stream:
 		Message: &pb.ConnectorMessage_Done{Done: doneMsg},
 	}); err != nil {
 		execLog.Errorf("done send failed: results=%d err=%v", n, err)
+		if stuckErr != nil {
+			return stuckErr
+		}
 		return fmt.Errorf("retryable: %w", err)
+	}
+	if stuckErr != nil {
+		_ = stream.CloseSend() // no further job can run here; see errAdapterStuck
 	}
 	// Outcome line: SUCCESS (green) for a clean run, WARN for a run that
 	// finished carrying an error — the colour alone says which at a glance.
@@ -583,7 +668,13 @@ stream:
 		execLog.Warnf("execution done: results=%d elapsed=%s error=%v", n, time.Since(start).Round(time.Millisecond), errOrNone(adapterErr))
 	}
 
-	return nil
+	return stuckErr
+}
+
+func resultMessage(execID string, findings ...*pb.Finding) *pb.ConnectorMessage {
+	return &pb.ConnectorMessage{Message: &pb.ConnectorMessage_Result{
+		Result: &pb.Result{ExecutionId: execID, Findings: findings},
+	}}
 }
 
 // toProtoFinding maps a connector.Finding onto its wire representation. A

@@ -15,6 +15,7 @@ import (
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 	"github.com/oasm-platform/oasm-connectors/sdk/dnsforward"
+	"github.com/oasm-platform/oasm-connectors/sdk/socks5"
 )
 
 // hardTimeout bounds the run; the manifest's timeoutSeconds (1800s) sits above
@@ -40,8 +41,10 @@ func (Adapter) Validate(ctx context.Context, inputs map[string]any) error {
 }
 
 // Execute runs naabu and emits one Finding per open port. No open port is a
-// clean, empty run. Containers on the internal network have no DNS of their
-// own, so naabu queries a local forwarder that relays through the worker proxy.
+// clean, empty run only if the proxy answers: naabu reads every failed dial
+// through it as a closed port and exits 0. Containers on the internal network
+// have no DNS of their own, so naabu queries a local forwarder that relays
+// through the worker proxy.
 func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- connector.Finding) error {
 	target, err := connector.SingleHost(inputs)
 	if err != nil {
@@ -134,6 +137,16 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	if unreadable != "" {
 		return fmt.Errorf("retryable: naabu: unreadable output line %q", truncate(unreadable, 200))
 	}
+	if strings.Contains(stderr.String(), lossWarning) {
+		return errors.New("retryable: naabu: the container ran out of sockets or source ports, open ports may be missing")
+	}
+	// Confirm the proxy could carry the scan. Also when ports were found: a proxy
+	// lost part way turns the rest of the ports into closed ones.
+	if proxy := os.Getenv("ALL_PROXY"); proxy != "" {
+		if _, err := socks5.Check(procCtx, proxy); err != nil {
+			return fmt.Errorf("retryable: naabu: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -144,6 +157,9 @@ func exitError(target string, err error, tail string) error {
 		code = exitErr.ExitCode()
 	}
 	msg := fmt.Sprintf("naabu: exited %d for %s", code, target)
+	if i := strings.Index(tail, "\n["); i >= 0 {
+		tail = tail[i+1:] // the first log line, past the banner
+	}
 	if tail != "" {
 		msg += ": " + tail
 	}

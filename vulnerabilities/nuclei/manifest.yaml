@@ -1,8 +1,8 @@
 # connector image (SDK+tool) — built from ./Dockerfile, not upstream image
 name: Nuclei
 slug: nuclei
-version: 3.11.1
-image: ghcr.io/oasm-platform/connector-nuclei:3.11.1
+version: 3.11.1-1
+image: ghcr.io/oasm-platform/connector-nuclei:3.11.1-1
 author: 'oasm'
 pricingTier: [free]
 homepage: 'https://projectdiscovery.io'
@@ -86,4 +86,4 @@ configSchema:
 resourceDefaults:
   cpu: 500m
   memory: 4096Mi
-  timeoutSeconds: 600
+  timeoutSeconds: 3600

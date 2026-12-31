@@ -16,6 +16,8 @@ func TestHostOnly(t *testing.T) {
 		{"http://user:pw@example.com/x", "example.com"},
 		{"https://[2001:db8::1]:8443/x", "2001:db8::1"},
 		{"[::1]:8080", "::1"},
+		{"::1", "::1"},
+		{"2001:db8::1", "2001:db8::1"},
 	}
 	for _, tc := range cases {
 		if got := HostOnly(tc.in); got != tc.want {

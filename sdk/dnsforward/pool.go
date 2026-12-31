@@ -25,6 +25,7 @@ type upstream struct {
 	addr   string
 	dialer proxy.ContextDialer
 	next   atomic.Uint32
+	failed atomic.Uint32 // exchanges in a row
 	slots  [poolSize]struct {
 		mu sync.Mutex
 		c  *pconn

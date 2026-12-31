@@ -42,6 +42,24 @@ config: # matches configSchema in manifest.yaml
 templates; it needs outbound access to a public interactsh server. Set it to
 `false` in air-gapped environments (OOB templates then return nothing).
 
+## Egress
+
+Inside the worker's internal network nuclei reaches targets only through the
+worker proxy. `ALL_PROXY` (SOCKS5) is used when set, because nuclei tunnels
+network, ssl, dns, javascript and websocket templates only over SOCKS;
+`HTTPS_PROXY`/`HTTP_PROXY` is the fallback and carries http templates only.
+
+- Names are resolved by the SDK's DNS forwarder (DNS over TCP through the proxy).
+  The scan fails as retryable when no resolver answers; its findings are kept.
+- Outside the image set `DISABLE_ZTLS_FALLBACK=true`, or nuclei dials targets the
+  proxy refused directly.
+- `dns` templates query `OASM_DNS_RESOLVERS` over TCP through the proxy, or
+  nuclei's public defaults (1.1.1.1, 8.8.8.8, ...) when it is unset.
+- Not proxied by nuclei v3.11.1 (fastdialer v0.5.14 ignores the proxy there):
+  UDP, and TLS opened by a `tls://` network host or a javascript `OpenTLS`/`ldaps`
+  call. Those find nothing on the internal network. TLS is fixed in fastdialer
+  v0.6.0, which needs a newer nuclei.
+
 ## Deployment
 
 ### Docker
@@ -62,8 +80,8 @@ cd vulnerabilities/nuclei && go run .
 
 - `adapter.go` — `NucleiAdapter` (tool-specific parsing stub); `Validate` + `Execute`
 - `main.go` — wires `NucleiAdapter` + SDK (`sdk/connector`, `sdk/runtime`)
-- `manifest.yaml` — source of truth for `manifest.json` (image `ghcr.io/oasm-platform/connector-nuclei:3.11.1` is a single binary embedding the nuclei library)
-- `Dockerfile` — `golang:1.26-alpine` builder → `alpine:3.20` non-root single-binary image; templates baked at build time via `cmd/templates` + installer API
+- `manifest.yaml` — source of truth for `manifest.json` (image `ghcr.io/oasm-platform/connector-nuclei:3.11.1-1` is a single binary embedding the nuclei library)
+- `Dockerfile` — `golang:1.27-alpine` builder → `alpine:3.25` non-root single-binary image; templates baked at build time via `cmd/templates` + installer API
 
 ## Testing
 

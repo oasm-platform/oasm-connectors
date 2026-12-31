@@ -112,7 +112,8 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	runCtx, cancel := context.WithTimeout(ctx, hardTimeout)
 	defer cancel()
 
-	resolver, err := dnsforward.Start(runCtx, dnsforward.Config{Listen: forwarderListen})
+	var dnsStats dnsforward.Stats
+	resolver, err := dnsforward.Start(runCtx, dnsforward.Config{Listen: forwarderListen, Stats: &dnsStats})
 	if err != nil {
 		return fmt.Errorf("retryable: subfinder: start dns forwarder: %w", err)
 	}
@@ -204,6 +205,10 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	}
 	if subWait != nil {
 		return exitError("subfinder", target, subWait, subErr.String())
+	}
+	// dnsx prints nothing and exits 0 when every lookup fails.
+	if dnsStats.Outage(ctx) {
+		return errors.New("retryable: subfinder: no DNS resolver answered")
 	}
 	if unreadable != "" {
 		return fmt.Errorf("retryable: dnsx: unreadable output line %q", unreadable)

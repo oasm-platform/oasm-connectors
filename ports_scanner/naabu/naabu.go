@@ -68,10 +68,11 @@ func validPortSpec(s string) bool {
 
 // buildArgs is the naabu command line: CONNECT scan (the container has no raw
 // sockets), JSON lines out, DNS through the local forwarder, and the worker's
-// SOCKS5 proxy when one is configured.
+// SOCKS5 proxy when one is configured. Not -silent: it hides lossWarning, and
+// without it stdout still carries only the JSON lines.
 func buildArgs(target, resolver string, cfg *naabuConfig, allProxy string) ([]string, error) {
 	// SingleHost keeps IPv6 literals bracketed; naabu -host rejects brackets.
-	args := []string{"-duc", "-host", strings.Trim(target, "[]"), "-s", "c", "-json", "-silent", "-r", resolver}
+	args := []string{"-duc", "-host", strings.Trim(target, "[]"), "-s", "c", "-json", "-nc", "-r", resolver}
 	if cfg.Ports != "" {
 		args = append(args, "-p", cfg.Ports)
 	} else {
@@ -133,6 +134,11 @@ func openPortFinding(target string, l naabuLine) connector.Finding {
 		Timestamp: time.Now(),
 	}
 }
+
+// lossWarning is in the stderr warning naabu ends with, still exiting 0, when
+// probes failed because the container ran out of sockets or source ports.
+// Those ports read as closed.
+const lossWarning = "results may be incomplete"
 
 // benignNoTarget is what naabu prints (and exits non-zero) when the host has
 // no usable address; the core treated it as "nothing to scan", not a failure.

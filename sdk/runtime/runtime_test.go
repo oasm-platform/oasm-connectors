@@ -579,12 +579,17 @@ func TestRunCancelAbortsInFlightExecution(t *testing.T) {
 		t.Fatal("timed out waiting for Done")
 	}
 
-	// Execution finished: the cancel map entry must be gone.
-	rt.cancelsMu.Lock()
-	_, still := rt.cancels[execReq.ExecutionId]
-	rt.cancelsMu.Unlock()
-	if still {
-		t.Error("cancel map still holds entry after execution finished")
+	// The entry is removed when the execution returns, just after Done went out.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		rt.cancelsMu.Lock()
+		_, still := rt.cancels[execReq.ExecutionId]
+		rt.cancelsMu.Unlock()
+		if !still {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cancel map still holds entry after execution finished")
+		}
 	}
 }
 

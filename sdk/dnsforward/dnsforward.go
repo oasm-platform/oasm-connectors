@@ -16,7 +16,9 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -32,10 +34,18 @@ const (
 	defaultListen = "127.0.0.1:5353"
 	// attemptTimeout bounds dial plus exchange for one resolver.
 	attemptTimeout = 3 * time.Second
-	headerLen      = 12
-	maxMsg         = 65535
-	tcBit          = 0x02 // TC flag, in the first flags byte
-	typeOPT        = 41
+	// hedgeDelay is how long a resolver may stay silent before the next one is
+	// asked too. nuclei gives up on a query after 1 s, dnsx after 3 s.
+	hedgeDelay = 300 * time.Millisecond
+	// negativeWait is a multiple of hedgeDelay, and below nuclei's 1 s.
+	negativeWait = 3 * hedgeDelay
+	// deadAfter failures in a row, a resolver is still asked but no longer
+	// waited for.
+	deadAfter = 10
+	headerLen = 12
+	maxMsg    = 65535
+	tcBit     = 0x02 // TC flag, in the first flags byte
+	typeOPT   = 41
 )
 
 // Config configures Start. Zero values fall back to the documented defaults.
@@ -43,13 +53,38 @@ type Config struct {
 	// Listen is the UDP+TCP listen address (default 127.0.0.1:5353; a
 	// non-root container user cannot bind port 53).
 	Listen string
-	// Resolvers are host:port upstreams tried in order (default from env
+	// Resolvers are host:port upstreams, in order of preference (default from env
 	// OASM_DNS_RESOLVERS, comma separated, else 1.1.1.1:53 and 8.8.8.8:53).
 	Resolvers []string
 	// ProxyURL is a socks5/socks5h URL (default from env ALL_PROXY). Empty
 	// means dial the resolvers directly.
 	ProxyURL string
+	// Stats, when set, is updated as queries are served.
+	Stats *Stats
 }
+
+// Stats records whether a query got no answer, for callers whose tool does not
+// report a DNS outage. One Stats belongs to one Start.
+type Stats struct {
+	lost atomic.Pointer[atomic.Bool] // replaced by Reset
+	ask  func(ctx context.Context, query []byte) []byte
+}
+
+// Reset starts over, for a forwarder that outlives a job. Queries still open
+// from before do not count any more.
+func (s *Stats) Reset() {
+	s.lost.Store(new(atomic.Bool))
+}
+
+// Outage reports whether lookups were lost and no resolver can be reached now.
+// Any DNS response is an answer, SERVFAIL included. Lost lookups alone are no
+// outage: a zone whose own servers time out loses them too.
+func (s *Stats) Outage(ctx context.Context) bool {
+	return s.lost.Load().Load() && s.ask(ctx, rootQuery) == nil
+}
+
+// rootQuery asks for the root's NS records, which every resolver knows.
+var rootQuery = []byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1}
 
 // Start begins serving and returns the bound address. It stops when ctx ends.
 func Start(ctx context.Context, cfg Config) (string, error) {
@@ -75,10 +110,15 @@ func Start(ctx context.Context, cfg Config) (string, error) {
 		return "", err
 	}
 
-	f := &forwarder{sem: make(chan struct{}, maxInflight)}
+	if cfg.Stats == nil {
+		cfg.Stats = &Stats{}
+	}
+	f := &forwarder{sem: make(chan struct{}, maxInflight), stats: cfg.Stats}
 	for _, r := range cfg.Resolvers {
 		f.upstreams = append(f.upstreams, &upstream{addr: r, dialer: dialer})
 	}
+	cfg.Stats.ask = f.ask
+	cfg.Stats.Reset()
 	go func() {
 		<-ctx.Done()
 		_ = pc.Close()
@@ -144,6 +184,7 @@ func newDialer(proxyURL string) (proxy.ContextDialer, error) {
 type forwarder struct {
 	upstreams []*upstream
 	sem       chan struct{}
+	stats     *Stats
 }
 
 func (f *forwarder) serveUDP(ctx context.Context, pc net.PacketConn) {
@@ -218,12 +259,68 @@ func (f *forwarder) resolve(ctx context.Context, query []byte) []byte {
 	if len(query) < headerLen {
 		return nil
 	}
-	for _, u := range f.upstreams {
-		if resp, err := u.exchange(ctx, query); err == nil {
-			return resp
+	lost := f.stats.lost.Load()
+	if resp := f.ask(ctx, query); resp != nil {
+		return resp
+	}
+	lost.Store(true)
+	return servfail(query)
+}
+
+// ask returns the upstreams' answer, nil if there is none. The next resolver is
+// asked once the ones before failed or stayed silent for hedgeDelay. An answer
+// without records counts only when no earlier resolver is still due, or at
+// negativeWait: the first one may know internal names the others do not. A slow
+// resolver is not cancelled: that would drop its pooled conn.
+func (f *forwarder) ask(ctx context.Context, query []byte) []byte {
+	type answer struct {
+		from int
+		resp []byte // nil on error
+	}
+	answers := make(chan answer, len(f.upstreams))
+	hedge := time.NewTicker(hedgeDelay)
+	defer hedge.Stop()
+	begin := time.Now()
+	got := make([]*answer, len(f.upstreams))
+	for next := 0; ; {
+		if next < len(f.upstreams) {
+			i := next
+			next++
+			go func() {
+				resp, err := f.upstreams[i].exchange(ctx, query)
+				if err != nil {
+					f.upstreams[i].failed.Add(1)
+				} else {
+					f.upstreams[i].failed.Store(0)
+				}
+				answers <- answer{i, resp}
+			}()
+		}
+		select {
+		case a := <-answers:
+			if hasRecords(a.resp) {
+				return a.resp
+			}
+			got[a.from] = &a
+		case <-hedge.C:
+		}
+		late := time.Since(begin) >= negativeWait
+		for i, a := range got {
+			if a == nil && !late && f.upstreams[i].failed.Load() < deadAfter {
+				break // still due
+			}
+			if a != nil && a.resp != nil {
+				return a.resp
+			}
+		}
+		if !slices.Contains(got, nil) {
+			return nil // all failed
 		}
 	}
-	return servfail(query)
+}
+
+func hasRecords(resp []byte) bool {
+	return len(resp) >= headerLen && binary.BigEndian.Uint16(resp[6:8]) > 0
 }
 
 func writeFrame(w io.Writer, msg []byte) error {

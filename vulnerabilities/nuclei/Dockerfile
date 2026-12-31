@@ -24,6 +24,8 @@ ENV HOME=/tmp XDG_CACHE_HOME=/tmp/.cache
 # engine only reads them at runtime. A named volume here would shadow fresh
 # baked templates with stale ones after every image rebuild.
 ENV NUCLEI_TEMPLATE_DIR=/opt/nuclei-templates NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates
+# Without this fastdialer dials a target the worker proxy refused directly.
+ENV DISABLE_ZTLS_FALLBACK=true
 RUN mkdir -p /tmp/.config/nuclei /tmp/.cache
 RUN test -n "$(ls -A /opt/nuclei-templates)" \
     && echo "nuclei-templates baked: $(find /opt/nuclei-templates -name '*.yaml' | wc -l) templates" \

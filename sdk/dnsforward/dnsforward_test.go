@@ -9,7 +9,9 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -530,5 +532,189 @@ func TestUDPInflightIsBounded(t *testing.T) {
 	defer dns.mu.Unlock()
 	if len(dns.ids) != 2 {
 		t.Fatalf("upstream saw %d queries, want maxInflight=2", len(dns.ids))
+	}
+}
+
+// silentDNS accepts conns and never answers, like a filtered resolver.
+func silentDNS(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	serveConns(t, ln, func(c net.Conn) { _, _ = io.Copy(io.Discard, c) })
+	return ln.Addr().String()
+}
+
+// The clients behind the forwarder give up after 1 s (nuclei) or 3 s (dnsx).
+func TestSilentFirstResolverDoesNotDelayTheAnswer(t *testing.T) {
+	addr := start(t, Config{Resolvers: []string{silentDNS(t), fakeDNS(t, 4)}})
+	begin := time.Now()
+	resp := udpExchange(t, addr, query(2, 0))
+	if binary.BigEndian.Uint16(resp[6:8]) != 1 {
+		t.Fatalf("second resolver not used: % x", resp)
+	}
+	if took := time.Since(begin); took > 900*time.Millisecond {
+		t.Fatalf("answer took %s", took)
+	}
+}
+
+// rcodeDNS answers every query with rcode and no records after delay.
+func rcodeDNS(t *testing.T, rcode byte, delay time.Duration) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	serveConns(t, ln, func(c net.Conn) {
+		for {
+			q, err := readFrame(c)
+			if err != nil {
+				return
+			}
+			time.Sleep(delay)
+			a := q[:questionEnd(q)]
+			a[2], a[3] = a[2]|0x80, rcode
+			_ = writeFrame(c, a)
+		}
+	})
+	return ln.Addr().String()
+}
+
+// A resolver that knows internal names comes first: a later one that does not
+// know them must not win by being faster.
+func TestNegativeAnswerWaitsForThePreferredResolver(t *testing.T) {
+	slow := func(t *testing.T) string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		serveConns(t, ln, func(c net.Conn) {
+			if q, err := readFrame(c); err == nil {
+				time.Sleep(450 * time.Millisecond)
+				_ = writeFrame(c, answer(q, 4))
+			}
+		})
+		return ln.Addr().String()
+	}
+	for name, tc := range map[string]struct {
+		first string
+		rcode byte
+	}{
+		"slow":   {slow(t), 0},
+		"silent": {silentDNS(t), 3},
+		"failed": {rcodeDNS(t, 2, 0), 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr := start(t, Config{Resolvers: []string{tc.first, rcodeDNS(t, 3, 0)}})
+			begin := time.Now()
+			resp := udpExchange(t, addr, query(1, 0))
+			if got := resp[3] & 0x0F; got != tc.rcode {
+				t.Errorf("rcode = %d, want %d", got, tc.rcode)
+			}
+			if took := time.Since(begin); took > 950*time.Millisecond {
+				t.Errorf("answer took %s, nuclei gives up after 1 s", took)
+			}
+		})
+	}
+}
+
+func TestStatsOutage(t *testing.T) {
+	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	deadAddr := dead.Addr().String()
+	dead.Close()
+	// Closes the conn on a query for "lost."; after "end." it answers nothing.
+	flaky := func(t *testing.T) string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		var down atomic.Bool
+		serveConns(t, ln, func(c net.Conn) {
+			for {
+				q, err := readFrame(c)
+				if err != nil || down.Load() || strings.Contains(string(q), "lost") {
+					return
+				}
+				down.Store(strings.Contains(string(q), "end"))
+				_ = writeFrame(c, answer(q, 4))
+			}
+		})
+		return ln.Addr().String()
+	}
+	for name, tc := range map[string]struct {
+		resolvers []string
+		names     []string
+		want      bool
+	}{
+		"no query":                      {[]string{deadAddr}, nil, false},
+		"no resolver reachable":         {[]string{deadAddr}, []string{"a"}, true},
+		"second one answers":            {[]string{deadAddr, fakeDNS(t, 4)}, []string{"a"}, false},
+		"one name lost, resolver fine":  {[]string{flaky(t)}, []string{"a", "lost"}, false},
+		"only name lost, resolver fine": {[]string{flaky(t)}, []string{"lost"}, false},
+		"resolver lost part way":        {[]string{flaky(t)}, []string{"end", "b"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stats Stats
+			addr := start(t, Config{Resolvers: tc.resolvers, Stats: &stats})
+			for i, n := range tc.names {
+				udpExchange(t, addr, queryName(uint16(i), n))
+			}
+			if got := stats.Outage(context.Background()); got != tc.want {
+				t.Errorf("Outage = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A lookup left over from a cancelled job must not count against the next one.
+func TestStatsResetForgetsOpenLookups(t *testing.T) {
+	var stats Stats
+	asked := make(chan struct{}, 1)
+	addr := start(t, Config{Stats: &stats, Resolvers: []string{serveDNS(t, func(c net.Conn) {
+		if _, err := readFrame(c); err == nil {
+			asked <- struct{}{}
+			time.Sleep(200 * time.Millisecond) // then drops the conn
+		}
+	})}})
+	done := make(chan struct{})
+	go func() { defer close(done); udpExchange(t, addr, query(1, 0)) }()
+	<-asked
+	stats.Reset()
+	<-done
+	if stats.Outage(context.Background()) {
+		t.Error("a lookup from before Reset was counted")
+	}
+}
+
+func serveDNS(t *testing.T, handle func(net.Conn)) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	serveConns(t, ln, handle)
+	return ln.Addr().String()
+}
+
+// A resolver that is gone must not slow down every name that does not exist:
+// subfinder looks up thousands of them.
+func TestDeadFirstResolverIsNotWaitedFor(t *testing.T) {
+	addr := start(t, Config{Resolvers: []string{silentDNS(t), rcodeDNS(t, 3, 0)}})
+	var wg sync.WaitGroup
+	for range deadAfter {
+		wg.Go(func() { udpExchange(t, addr, query(1, 0)) })
+	}
+	wg.Wait()
+	time.Sleep(attemptTimeout) // until the first resolver's exchanges failed
+	begin := time.Now()
+	udpExchange(t, addr, query(1, 0))
+	if took := time.Since(begin); took > 2*hedgeDelay {
+		t.Errorf("answer took %s", took)
 	}
 }

@@ -4,7 +4,7 @@ package main
 
 // Live-scan harness. Opt-in via `go test -tags debuglive -run TestDebugLiveScan`.
 //
-// It reproduces Execute()'s engine wiring exactly (scanParams + sdkOptions +
+// It reproduces Execute()'s engine wiring exactly (scanParams + newEngine +
 // LoadTargets + ExecuteCallbackWithCtx) but exposes the knobs under debug as
 // env vars, so a live result set can be diffed against `nuclei -u <target>`:
 //
@@ -97,13 +97,13 @@ func TestDebugLiveScan(t *testing.T) {
 	nuclei.DefaultConfig.SetTemplatesDir(p.templates[0])
 
 	start := time.Now()
-	opts := sdkOptions(ctx, p)
+	var opts []nuclei.NucleiSDKOptions
 	if os.Getenv("DEBUG_VERBOSE") == "true" {
 		// sdkOptions sets Silent:true; WithVerbosity overwrites all verbosity
-		// fields, so appending it last re-enables engine logging.
+		// fields, and extra options come last, so this re-enables engine logging.
 		opts = append(opts, nuclei.WithVerbosity(nuclei.VerbosityOptions{Verbose: true}))
 	}
-	engine, err := nuclei.NewNucleiEngineCtx(ctx, opts...)
+	engine, socksProxy, err := newEngine(ctx, p, opts...)
 	if err != nil {
 		t.Fatalf("engine: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestDebugLiveScan(t *testing.T) {
 	engine.Options().FollowRedirects = p.followRedirects
 	engine.LoadTargets([]string{target}, false)
 	if !strings.Contains(target, "://") {
-		if hm := probeHTTPInput(target); hm != nil {
+		if hm := probeHTTPInput(target, socksProxy); hm != nil {
 			defer hm.Close()
 			engine.GetExecuterOptions().InputHelper.InputsHTTP = hm
 		}
@@ -184,7 +184,7 @@ func TestDebugTemplateLoad(t *testing.T) {
 		p.filters.Severity = v
 	}
 
-	engine, err := nuclei.NewNucleiEngineCtx(ctx, sdkOptions(ctx, p)...)
+	engine, _, err := newEngine(ctx, p)
 	if err != nil {
 		t.Fatalf("engine: %v", err)
 	}

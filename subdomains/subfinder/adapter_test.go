@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"io"
+	"math"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -593,5 +598,88 @@ func TestExecute_SOAOnlyNamesSkippedExceptInput(t *testing.T) {
 	// SOA in this mode but is always emitted.
 	if !slices.Equal(names, []string{"example.com", "www.example.com"}) {
 		t.Fatalf("names = %v", names)
+	}
+}
+
+// fakeResolver is a DNS-over-TCP upstream (what the forwarder speaks)
+// answering every query with rcode.
+func fakeResolver(t *testing.T, rcode byte) string {
+	return fakeResolverUntil(t, rcode, math.MaxInt64)
+}
+
+// fakeResolverUntil goes silent for good after limit answers.
+func fakeResolverUntil(t *testing.T, rcode byte, limit int64) string {
+	var answers atomic.Int64
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				var l [2]byte
+				for {
+					if _, err := io.ReadFull(c, l[:]); err != nil {
+						return
+					}
+					q := make([]byte, binary.BigEndian.Uint16(l[:]))
+					if _, err := io.ReadFull(c, q); err != nil || len(q) < 12 || answers.Add(1) > limit {
+						return
+					}
+					q[2], q[3] = 0x81, 0x80|rcode // QR, RD, RA + rcode
+					if _, err := c.Write(append(l[:], q...)); err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// dnsx prints nothing and exits 0 when no resolver can be reached; that must
+// not look like a domain without subdomains.
+func TestExecute_NoResolverReachableIsRetryable(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OASM_DNS_RESOLVERS", ln.Addr().String())
+	_ = ln.Close() // nothing listens there any more
+	fs, err := run(t, "query")
+	if err == nil || err.Error() != "retryable: subfinder: no DNS resolver answered" || len(fs) != 0 {
+		t.Fatalf("want the no-resolver error and no findings, got %d, %v", len(fs), err)
+	}
+}
+
+// One early answer must not hide that every later lookup was lost.
+func TestExecute_ResolverLostPartWayIsRetryable(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	t.Setenv("OASM_DNS_RESOLVERS", fakeResolverUntil(t, 3, 1))
+	if _, err := run(t, "query"); err == nil || err.Error() != "retryable: subfinder: no DNS resolver answered" {
+		t.Fatalf("want the no-resolver error, got %v", err)
+	}
+}
+
+// Any answer proves the resolver is there: a target that does not exist
+// (NXDOMAIN) or whose zone is broken (SERVFAIL) is a finished, empty run.
+func TestExecute_NegativeDNSAnswersAreSuccess(t *testing.T) {
+	t.Setenv("ALL_PROXY", "")
+	for name, rcode := range map[string]byte{"NXDOMAIN": 3, "SERVFAIL": 2} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("OASM_DNS_RESOLVERS", fakeResolver(t, rcode))
+			fs, err := run(t, "query")
+			if err != nil || len(fs) != 0 {
+				t.Fatalf("want 0 findings and nil error, got %d, %v", len(fs), err)
+			}
+		})
 	}
 }

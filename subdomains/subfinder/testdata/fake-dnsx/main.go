@@ -2,9 +2,13 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -41,6 +45,9 @@ func main() {
 	case "garbage":
 		fmt.Println("not json at all")
 		os.Exit(0)
+	case "query":
+		queryNames(names)
+		os.Exit(0)
 	}
 	soaOnly := os.Getenv("FAKE_MODE") == "soaonly"
 	for _, n := range names {
@@ -56,6 +63,22 @@ func main() {
 		default:
 			// Unresolvable name: dnsx -json still prints a record, with no data.
 			fmt.Printf(`{"host":%q,"resolver":["127.0.0.1:5353"],"status_code":"NXDOMAIN","timestamp":"2026-12-15T15:21:37+09:00"}`+"\n", n)
+		}
+	}
+}
+
+// queryNames really asks the -r resolver. Like dnsx, it prints a record for a
+// name that does not exist and nothing at all when the lookup fails.
+func queryNames(names []string) {
+	server := os.Args[slices.Index(os.Args, "-r")+1]
+	r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, server)
+	}}
+	for _, n := range names {
+		_, err := r.LookupHost(context.Background(), n+".")
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			fmt.Printf(`{"host":%q,"status_code":"NXDOMAIN"}`+"\n", n)
 		}
 	}
 }

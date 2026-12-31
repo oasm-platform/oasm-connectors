@@ -36,6 +36,9 @@ func HostOnly(raw string) string {
 			return s[1:i]
 		}
 	}
+	if strings.Count(s, ":") > 1 {
+		return s // an IPv6 address without brackets has no port
+	}
 	if i := strings.Index(s, ":"); i >= 0 {
 		s = s[:i]
 	}

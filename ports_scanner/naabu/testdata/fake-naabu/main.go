@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 )
 
-// fake-naabu mimics `naabu -json -silent`: one JSON object per open port.
+// fake-naabu mimics `naabu -json`: one JSON object per open port on
+// stdout, banner and log lines on stderr unless -silent.
 // Field names mirror real naabu v2.8.0 -json output.
 func main() {
 	if f := os.Getenv("FAKE_NAABU_ARGS_FILE"); f != "" {
@@ -15,6 +17,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, "write args:", err)
 			os.Exit(1)
 		}
+	}
+	silent := slices.Contains(os.Args, "-silent")
+	if !silent {
+		fmt.Fprint(os.Stderr, "\n                  __\n  ___  ___  ___ _/ /  __ __\n\n\t\tprojectdiscovery.io\n\n[INF] Running CONNECT scan with non root privileges\n")
 	}
 	switch os.Getenv("FAKE_MODE") {
 	case "empty":
@@ -27,6 +33,13 @@ func main() {
 		os.Exit(1)
 	case "garbage":
 		fmt.Println("not json at all")
+		os.Exit(0)
+	case "loss":
+		fmt.Println(`{"host":"example.com","ip":"93.184.216.34","timestamp":"2026-12-15T15:36:22.1+09:00","port":443,"protocol":"tcp","tls":false}`)
+		if !silent {
+			fmt.Fprintln(os.Stderr, "[INF] Found 1 ports on host example.com (93.184.216.34)")
+			fmt.Fprintln(os.Stderr, "[WRN] 2100 connect probes failed because this host ran out of sockets or source ports: results may be incomplete, try a lower -rate")
+		}
 		os.Exit(0)
 	case "hang":
 		fmt.Println(`{"host":"example.com","ip":"93.184.216.34","timestamp":"2026-12-15T15:36:22.1+09:00","port":80,"protocol":"tcp","tls":false}`)

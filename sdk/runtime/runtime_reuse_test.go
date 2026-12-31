@@ -79,6 +79,7 @@ type twoExecServer struct {
 	registerCh chan *pb.Register
 	exec1, ex2 *pb.ExecuteJob
 	doneCh     chan *pb.Done
+	resultCh   chan *pb.Result // optional; nil ignores the findings
 }
 
 func (s *twoExecServer) Connect(stream pb.ConnectorService_ConnectServer) error {
@@ -100,7 +101,9 @@ func (s *twoExecServer) Connect(stream pb.ConnectorService_ConnectServer) error 
 		}
 		switch m := msg.Message.(type) {
 		case *pb.ConnectorMessage_Result:
-			// findings ignored — the adapter's env/input recording is the seam
+			if s.resultCh != nil {
+				s.resultCh <- m.Result
+			}
 		case *pb.ConnectorMessage_Done:
 			s.doneCh <- m.Done
 			if s.ex2 != nil && m.Done.ExecutionId == s.exec1.ExecutionId {
