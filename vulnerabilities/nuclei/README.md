@@ -80,7 +80,7 @@ cd vulnerabilities/nuclei && go run .
 
 - `adapter.go` — `NucleiAdapter` (tool-specific parsing stub); `Validate` + `Execute`
 - `main.go` — wires `NucleiAdapter` + SDK (`sdk/connector`, `sdk/runtime`)
-- `manifest.yaml` — source of truth for `manifest.json` (image `ghcr.io/oasm-platform/connector-nuclei:3.11.1` is a single binary embedding the nuclei library)
+- `manifest.yaml` — source of truth for `manifest.json` (image `ghcr.io/oasm-platform/connector-nuclei:3.11.1-1` is a single binary embedding the nuclei library)
 - `Dockerfile` — `golang:1.27-alpine` builder → `alpine:3.25` non-root single-binary image; templates baked at build time via `cmd/templates` + installer API
 
 ## Testing

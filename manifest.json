@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-31T03:56:28.7931993Z",
+  "generatedAt": "2026-12-31T03:56:51.7788356Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -1680,8 +1680,8 @@
     {
       "name": "Naabu",
       "slug": "naabu",
-      "version": "2.8.0",
-      "image": "ghcr.io/oasm-platform/connector-naabu:2.8.0",
+      "version": "2.8.0-1",
+      "image": "ghcr.io/oasm-platform/connector-naabu:2.8.0-1",
       "author": "oasm",
       "pricingTier": [
         "free"
@@ -2186,8 +2186,8 @@
     {
       "name": "Nuclei",
       "slug": "nuclei",
-      "version": "3.11.1",
-      "image": "ghcr.io/oasm-platform/connector-nuclei:3.11.1",
+      "version": "3.11.1-1",
+      "image": "ghcr.io/oasm-platform/connector-nuclei:3.11.1-1",
       "author": "oasm",
       "pricingTier": [
         "free"
@@ -3268,8 +3268,8 @@
     {
       "name": "Subfinder",
       "slug": "subfinder",
-      "version": "2.17.0-1",
-      "image": "ghcr.io/oasm-platform/connector-subfinder:2.17.0-1",
+      "version": "2.17.0-2",
+      "image": "ghcr.io/oasm-platform/connector-subfinder:2.17.0-2",
       "author": "oasm",
       "pricingTier": [
         "free"
