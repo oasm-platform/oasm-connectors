@@ -2,9 +2,9 @@
 FROM golang:1.27-alpine AS builder
 WORKDIR /src
 # dnsx is pinned and built from source (static, multi-arch).
-# dnsx v1.2.3 prints the JSON shape the adapter parses; re-check testdata/fake-dnsx
-# against real output when bumping it.
-RUN GOWORK=off CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/projectdiscovery/dnsx/cmd/dnsx@v1.2.3
+# dnsx v1.3.1 prints the JSON shape the adapter parses; run e2e_test.go against
+# the new binary when bumping it.
+RUN GOWORK=off CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/projectdiscovery/dnsx/cmd/dnsx@v1.3.1
 COPY sdk/go.mod sdk/go.sum sdk/
 COPY subdomains/dnsx/go.mod subdomains/dnsx/go.sum subdomains/dnsx/
 RUN cd subdomains/dnsx && GOWORK=off go mod download
