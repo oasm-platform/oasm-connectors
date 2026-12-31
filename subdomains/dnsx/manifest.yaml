@@ -1,0 +1,32 @@
+name: DNSX
+slug: dnsx
+version: 1.2.3-2
+image: ghcr.io/oasm-platform/connector-dnsx:1.2.3-2
+author: 'oasm'
+pricingTier: [free]
+homepage: 'https://github.com/projectdiscovery/dnsx'
+repositoryUrl: 'https://github.com/oasm-platform/oasm-connectors'
+supportUrl: 'https://github.com/oasm-platform/oasm-connectors/issues'
+shortDescription: 'Resolve a known hostname to its DNS records'
+description: 'DNSX is a fast DNS toolkit from ProjectDiscovery. This connector runs dnsx in resolve-only mode against one known hostname, querying A, AAAA, CNAME, MX, NS, SOA and TXT records. It performs no passive subdomain enumeration, brute force or source querying: feed it hostnames discovered elsewhere to collect their DNS records in the subdomains result shape.'
+capabilities:
+  - name: subdomains
+    targetTypes: [domain]
+    inputs: [host]
+    produces: [host]
+    inputsSchema:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: string
+          title: Hostname
+          description: 'Hostname to resolve with DNS (no passive enumeration). Scheme and path are stripped to the host.'
+          examples: [app.example.com]
+          ui:placeholder: 'app.example.com'
+      additionalProperties: false
+preinstalled: true
+resourceDefaults:
+  cpu: 250m
+  memory: 256Mi
+  timeoutSeconds: 360

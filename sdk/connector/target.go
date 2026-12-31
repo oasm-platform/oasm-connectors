@@ -114,6 +114,12 @@ func singleHost(s string) string {
 		}
 		s = h
 	}
+	// A DNS root dot is not an ASN-escape hatch: "AS64500." used to pass
+	// validHost and was then stripped by scanners before dnsx/httpx expanded
+	// it. Normalize it before the final validation (never on IPv6 brackets).
+	if !strings.Contains(s, ":") {
+		s = strings.TrimSuffix(s, ".")
+	}
 	if !validHost(s) {
 		return ""
 	}
@@ -122,7 +128,7 @@ func singleHost(s string) string {
 
 // asn matches an autonomous system number, which httpx and naabu expand to
 // every prefix the AS announces.
-var asn = regexp.MustCompile(`(?i)^AS\d+$`)
+var asn = regexp.MustCompile(`(?i)^AS[+-]?\d+$`)
 
 // ipv4Range matches IPv4 range forms, including nmap's octet ranges
 // ("10.0.0.1-50", "10.0.0.1-10.0.0.50", "10.0-1.0-255.1", "10.0.0.1-").
