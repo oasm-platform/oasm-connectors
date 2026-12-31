@@ -179,6 +179,8 @@ func main() {
 		printLine(line{
 			Host:  target,
 			CNAME: []string{"gone.example.invalid"},
+			// Must not be reported: only the CNAME chain is kept.
+			NS: []string{"ns1.example.com"},
 			Raw: rawWith(func(qtype string) string {
 				if qtype == "CNAME" && mode == "dangling-cname" {
 					return "NOERROR"

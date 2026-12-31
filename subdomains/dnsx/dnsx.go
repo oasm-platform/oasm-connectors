@@ -159,8 +159,8 @@ func evaluateResolution(res dnsxResult) (map[string][]string, bool, error) {
 		)
 	}
 	if cname := res.Records["CNAME"]; len(cname) > 0 && isDanglingCNAME(statuses) {
-		// The alias exists but its target does not, a subdomain takeover
-		// candidate. Only the CNAME belongs to the host.
+		// The alias exists but its chain ends at a missing name, a subdomain
+		// takeover candidate. Keep the chain only, drop any other record.
 		return map[string][]string{"CNAME": cname}, false, nil
 	}
 	if noError == 0 {
