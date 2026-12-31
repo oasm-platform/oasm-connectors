@@ -148,6 +148,65 @@ func TestExecute_NXDomainEmitsExplicitNegative(t *testing.T) {
 	}
 }
 
+func TestExecute_DanglingCNAMEEmitsCNAMEOnly(t *testing.T) {
+	for _, mode := range []string{"dangling-cname", "dangling-cname-nxdomain"} {
+		t.Run(mode, func(t *testing.T) {
+			fs, err := run(t, mode, map[string]any{"target": "app.example.com"})
+			if err != nil {
+				t.Fatalf("want the dangling CNAME reported, got error: %v", err)
+			}
+			if len(fs) != 1 {
+				t.Fatalf("want one finding, got %d: %+v", len(fs), fs)
+			}
+			var got item
+			if err := json.Unmarshal([]byte(fs[0].Data), &got); err != nil {
+				t.Fatalf("Data is not item JSON: %v: %s", err, fs[0].Data)
+			}
+			want := item{
+				Value:      "app.example.com",
+				DNSRecords: map[string][]string{"CNAME": {"gone.example.invalid"}},
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("item:\n got %+v\nwant %+v", got, want)
+			}
+		})
+	}
+}
+
+// A CNAME must not excuse a real inconsistency or a failed lookup.
+func TestEvaluateResolutionCNAMEInconsistencies(t *testing.T) {
+	cname := map[string][]string{"CNAME": {"gone.example.invalid"}}
+	cases := []struct {
+		name     string
+		statuses map[string]string // types not listed answer NXDOMAIN
+		records  map[string][]string
+		want     string
+	}{
+		{"another type answers", map[string]string{"CNAME": "NOERROR", "TXT": "NOERROR"}, cname, "inconsistent DNS status"},
+		{"no CNAME record", map[string]string{"CNAME": "NOERROR"}, nil, "inconsistent DNS status"},
+		{"failed type", map[string]string{"CNAME": "NOERROR", "A": "SERVFAIL"}, cname, "DNS lookup failed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var raw strings.Builder
+			for _, qtype := range queriedTypes {
+				status := tc.statuses[qtype]
+				if status == "" {
+					status = "NXDOMAIN"
+				}
+				raw.WriteString(";; opcode: QUERY, status: " + status + ", id: 1\n;; QUESTION SECTION:\n;app.example.com.\tIN\t " + qtype + "\n")
+			}
+			records, negative, err := evaluateResolution(dnsxResult{Host: "app.example.com", Raw: raw.String(), Records: tc.records})
+			if err == nil || !strings.Contains(err.Error(), "retryable:") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want retryable containing %q", err, tc.want)
+			}
+			if records != nil || negative {
+				t.Fatalf("records = %v negative = %v, want nothing", records, negative)
+			}
+		})
+	}
+}
+
 func TestExecute_UnusableOrPartialOutputIsRetryable(t *testing.T) {
 	cases := []struct{ mode, want string }{
 		{"garbage", "no DNS response"},

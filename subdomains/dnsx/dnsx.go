@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -157,6 +158,11 @@ func evaluateResolution(res dnsxResult) (map[string][]string, bool, error) {
 			strings.Join(failed, "; "),
 		)
 	}
+	if cname := res.Records["CNAME"]; len(cname) > 0 && isDanglingCNAME(statuses) {
+		// The alias exists but its chain ends at a missing name, a subdomain
+		// takeover candidate. Keep the chain only, drop any other record.
+		return map[string][]string{"CNAME": cname}, false, nil
+	}
 	if noError == 0 {
 		// Every requested type answered NXDOMAIN: the name does not exist.
 		return map[string][]string{}, true, nil
@@ -181,6 +187,18 @@ func evaluateResolution(res dnsxResult) (map[string][]string, bool, error) {
 		)
 	}
 	return res.Records, false, nil
+}
+
+// isDanglingCNAME reports whether every type that follows an alias answered
+// NXDOMAIN. The CNAME query itself is not followed, so it normally answers
+// NOERROR, but some resolvers return NXDOMAIN for it too.
+func isDanglingCNAME(statuses map[string][]string) bool {
+	for _, typ := range queriedTypes {
+		if typ != "CNAME" && slices.Contains(statuses[typ], "NOERROR") {
+			return false
+		}
+	}
+	return true
 }
 
 // parseDnsxLine turns one JSON line into the normalized host, its status,
