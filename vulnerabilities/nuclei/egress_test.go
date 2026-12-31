@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gobwas/ws"
 	"github.com/gobwas/ws/wsutil"
@@ -546,5 +547,85 @@ func TestTargetIPOfAnAddress(t *testing.T) {
 		if got := targetIP(d, ip); got != ip {
 			t.Errorf("targetIP(%s) = %q", ip, got)
 		}
+	}
+}
+
+// A proxy that accepts connections but refuses the session carries nothing:
+// nuclei would skip every template without a word.
+func TestExecute_ProxyThatRefusesTheSessionIsRetryable(t *testing.T) {
+	proxy := newSOCKSStandIn(t, "oasm", "tok")
+	notSOCKS := httptest.NewServer(http.NotFoundHandler())
+	defer notSOCKS.Close()
+	for name, raw := range map[string]string{
+		"wrong password": "socks5h://oasm:s3cret@" + proxy.addr,
+		"no credentials": "socks5h://" + proxy.addr,
+		"not SOCKS":      "socks5h://oasm:s3cret@" + notSOCKS.Listener.Addr().String(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			setupLoopbackEnv(t, dir)
+			t.Setenv("ALL_PROXY", raw)
+			writeTemplate(t, dir, "h.yaml", `id: h
+info: {name: h, author: t, severity: info}
+http:
+  - method: GET
+    path: ["{{BaseURL}}"]
+    matchers: [{type: status, status: [200]}]
+`)
+			err := (&NucleiAdapter{}).Execute(context.Background(), map[string]any{"target": "http://" + scanIP + ":1"}, make(chan connector.Finding, 64))
+			if err == nil || !strings.HasPrefix(err.Error(), "retryable: nuclei: worker proxy") {
+				t.Fatalf("want the refused session, got %v", err)
+			}
+			if strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("the error holds the password: %v", err)
+			}
+		})
+	}
+}
+
+// fastdialer stops waiting for a dial through the proxy but does not end it, so
+// a proxy that never answers would hold a goroutine and a socket for each.
+func TestSOCKSDialEndsWhenTheProxyDoesNotAnswer(t *testing.T) {
+	defer func(d time.Duration) { fastdialer.DefaultOptions.DialerTimeout = d }(fastdialer.DefaultOptions.DialerTimeout)
+	fastdialer.DefaultOptions.DialerTimeout = 200 * time.Millisecond
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	closed := make(chan struct{})
+	go func() {
+		for first := true; ; first = false {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				if first { // socksDialer's own check
+					_, _ = io.ReadFull(c, make([]byte, 3))
+					_, _ = c.Write([]byte{5, 0})
+					return
+				}
+				_, _ = io.Copy(io.Discard, c) // silent until the client hangs up
+				close(closed)
+			}()
+		}
+	}()
+
+	dialer, _, err := socksDialer(context.Background(), "socks5://"+ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		if c, err := dialer.Dial("tcp", "192.0.2.1:80"); err == nil {
+			_ = c.Close()
+		}
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dial still holds its connection")
 	}
 }

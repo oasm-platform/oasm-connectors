@@ -86,6 +86,7 @@ A multi-module Go monorepo. The root module holds only the manifest tooling; eac
 │   ├── runtime/              dial Worker, register, execute loop, stream findings
 │   ├── env/                  Worker-injected configuration and INPUT_* parsing
 │   ├── transport/            gRPC dialing, plaintext and mTLS credentials
+│   ├── socks5/              check of the Worker's SOCKS5 egress proxy
 │   ├── execution/            per-execution context and stream helpers
 │   ├── lifecycle/            init → ready → running → shutdown state machine
 │   ├── logging/              leveled logger
