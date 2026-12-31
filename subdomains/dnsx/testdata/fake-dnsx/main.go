@@ -172,6 +172,24 @@ func main() {
 		return
 	}
 
+	if mode == "dangling-cname" || mode == "dangling-cname-nxdomain" {
+		// The host is a CNAME to a name that does not exist. Following the
+		// alias yields NXDOMAIN; asking for the CNAME itself yields NOERROR,
+		// though some resolvers answer NXDOMAIN there too.
+		printLine(line{
+			Host:  target,
+			CNAME: []string{"gone.example.invalid"},
+			Raw: rawWith(func(qtype string) string {
+				if qtype == "CNAME" && mode == "dangling-cname" {
+					return "NOERROR"
+				}
+				return "NXDOMAIN"
+			}),
+			StatusCode: "NXDOMAIN",
+		})
+		return
+	}
+
 	// Default: all seven types answer NOERROR with the full record set.
 	// Noise around the answer must never become findings: unrelated and
 	// lookalike hosts, a malformed line, and a JSON object without a host.
