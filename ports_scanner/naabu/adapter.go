@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 	"github.com/oasm-platform/oasm-connectors/sdk/dnsforward"
 	"github.com/oasm-platform/oasm-connectors/sdk/env"
+	"github.com/oasm-platform/oasm-connectors/sdk/socks5"
 )
 
 // hardTimeout bounds the run; the manifest's timeoutSeconds (1800s) sits above
@@ -145,86 +145,11 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	// Confirm the proxy could carry the scan. Also when ports were found: a proxy
 	// lost part way turns the rest of the ports into closed ones.
 	if proxy := os.Getenv("ALL_PROXY"); proxy != "" {
-		return checkProxy(procCtx, proxy)
+		if _, err := socks5.Check(procCtx, proxy); err != nil {
+			return fmt.Errorf("retryable: naabu: %w", err)
+		}
 	}
 	return nil
-}
-
-// checkProxyTimeout bounds the SOCKS5 handshake with the proxy.
-const checkProxyTimeout = 10 * time.Second
-
-// checkProxy performs a SOCKS5 greeting and, when the proxy URL carries
-// credentials, the username/password subnegotiation (RFC 1928, RFC 1929),
-// offering the same methods as naabu. It returns nil only if the proxy accepts
-// the session. Errors never include the credentials.
-func checkProxy(ctx context.Context, raw string) error {
-	addr, auth, err := splitProxy(raw)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, checkProxyTimeout)
-	defer cancel()
-
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return fmt.Errorf("retryable: naabu: proxy %s unreachable: %v", addr, err)
-	}
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
-
-	hasAuth := auth != ""
-	greeting := []byte{0x05, 0x01, 0x00} // no authentication
-	if hasAuth {
-		greeting = []byte{0x05, 0x02, 0x00, 0x02} // or username/password
-	}
-	if _, err := conn.Write(greeting); err != nil {
-		return proxyHandshakeErr(ctx, addr, "greeting", err)
-	}
-	var sel [2]byte
-	if _, err := io.ReadFull(conn, sel[:]); err != nil {
-		return proxyHandshakeErr(ctx, addr, "greeting reply", err)
-	}
-	if sel[0] != 0x05 {
-		return fmt.Errorf("retryable: naabu: proxy %s did not answer as SOCKS5", addr)
-	}
-	if sel[1] == 0x00 {
-		return nil
-	}
-	if !hasAuth {
-		return fmt.Errorf("retryable: naabu: proxy %s requires authentication", addr)
-	}
-	if sel[1] != 0x02 {
-		return fmt.Errorf("retryable: naabu: proxy %s rejected username/password authentication", addr)
-	}
-
-	user, pass, _ := strings.Cut(auth, ":")
-	if len(user) > 255 || len(pass) > 255 {
-		return errors.New("fatal: naabu: proxy credentials exceed SOCKS5 length limits")
-	}
-	sub := []byte{0x01, byte(len(user))}
-	sub = append(sub, user...)
-	sub = append(sub, byte(len(pass)))
-	sub = append(sub, pass...)
-	if _, err := conn.Write(sub); err != nil {
-		return proxyHandshakeErr(ctx, addr, "authentication", err)
-	}
-	var status [2]byte
-	if _, err := io.ReadFull(conn, status[:]); err != nil {
-		return proxyHandshakeErr(ctx, addr, "authentication reply", err)
-	}
-	if status[1] != 0x00 {
-		return fmt.Errorf("retryable: naabu: proxy %s refused the credentials", addr)
-	}
-	return nil
-}
-
-func proxyHandshakeErr(ctx context.Context, addr, step string, err error) error {
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
-	return fmt.Errorf("retryable: naabu: proxy %s failed SOCKS5 %s: %v", addr, step, err)
 }
 
 func exitError(target string, err error, tail string) error {

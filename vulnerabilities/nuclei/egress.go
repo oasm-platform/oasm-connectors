@@ -13,6 +13,7 @@ import (
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 	"github.com/oasm-platform/oasm-connectors/sdk/dnsforward"
 	httphelper "github.com/oasm-platform/oasm-connectors/sdk/http"
+	"github.com/oasm-platform/oasm-connectors/sdk/socks5"
 	"github.com/projectdiscovery/fastdialer/fastdialer"
 	netproxy "golang.org/x/net/proxy"
 )
@@ -38,17 +39,20 @@ func egressProxy() (proxy string, socks bool, err error) {
 // nuclei uses one dialer for both.
 type viaSOCKS struct {
 	proxyAddr string // ip:port
-	socks     netproxy.Dialer
+	socks     netproxy.ContextDialer
 }
 
 func (d viaSOCKS) Dial(network, addr string) (net.Conn, error) {
 	if addr == d.proxyAddr {
 		return net.DialTimeout(network, addr, fastdialer.DefaultOptions.DialerTimeout)
 	}
-	return d.socks.Dial(network, addr)
+	// fastdialer gives up after the same time but leaves the dial running.
+	ctx, cancel := context.WithTimeout(context.Background(), fastdialer.DefaultOptions.DialerTimeout)
+	defer cancel()
+	return d.socks.DialContext(ctx, network, addr)
 }
 
-// socksDialer checks that the proxy answers and returns the dialer and the
+// socksDialer checks that the proxy accepts a session and returns the dialer and the
 // proxy URL with its host resolved: nuclei would ask the DNS forwarder, which
 // does not know internal names.
 func socksDialer(ctx context.Context, proxy string) (netproxy.Dialer, string, error) {
@@ -56,16 +60,16 @@ func socksDialer(ctx context.Context, proxy string) (netproxy.Dialer, string, er
 	if err != nil {
 		return nil, "", errors.New("fatal: nuclei: ALL_PROXY must be a socks5 or socks5h proxy URL")
 	}
-	direct := &net.Dialer{Timeout: fastdialer.DefaultOptions.DialerTimeout}
-	conn, err := direct.DialContext(ctx, "tcp", u.Host)
-	if err != nil {
+	if u.Host, err = socks5.Check(ctx, proxy); err != nil {
 		return nil, "", fmt.Errorf("retryable: nuclei: worker proxy: %w", err)
 	}
-	_ = conn.Close()
-	u.Host = conn.RemoteAddr().String()
-	socks, err := netproxy.FromURL(u, direct)
+	dialer, err := netproxy.FromURL(u, &net.Dialer{Timeout: fastdialer.DefaultOptions.DialerTimeout})
 	if err != nil {
 		return nil, "", fmt.Errorf("fatal: nuclei: worker proxy: %w", err)
+	}
+	socks, ok := dialer.(netproxy.ContextDialer)
+	if !ok {
+		return nil, "", errors.New("fatal: nuclei: the worker proxy's dialer has no DialContext")
 	}
 	return viaSOCKS{proxyAddr: u.Host, socks: socks}, u.String(), nil
 }
