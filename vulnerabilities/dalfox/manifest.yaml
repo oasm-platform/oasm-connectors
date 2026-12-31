@@ -1,7 +1,7 @@
 name: Dalfox
 slug: dalfox
-version: 3.3.0
-image: ghcr.io/oasm-platform/connector-dalfox:3.3.0
+version: 3.4.1
+image: ghcr.io/oasm-platform/connector-dalfox:3.4.1
 author: 'oasm'
 pricingTier: [free]
 homepage: 'https://dalfox.hahwul.com'
@@ -89,7 +89,7 @@ configSchema:
     followRedirects:
       type: boolean
       title: Follow redirects
-      description: 'Follow 3xx responses (dalfox -F).'
+      description: 'Follow every 3xx response (dalfox -F). A redirect to the same page on the same site is followed even when this is off.'
     insecure:
       type: boolean
       default: true
@@ -175,11 +175,11 @@ configSchema:
     skipAstAnalysis:
       type: boolean
       title: Skip DOM-XSS analysis
-      description: 'Skip the JavaScript AST source-to-sink pass (dalfox --skip-ast-analysis).'
+      description: 'Skip the JavaScript AST source-to-sink pass and do not fetch the page scripts (dalfox --skip-ast-analysis).'
     analyzeExternalJs:
       type: boolean
       title: Analyze external scripts
-      description: 'Also fetch same-origin <script src> bundles for DOM-XSS analysis (dalfox --analyze-external-js).'
+      description: 'Run the DOM-XSS analysis on same-origin <script src> bundles too (dalfox --analyze-external-js). Scripts that could handle a reflected value are fetched even when this is off.'
     detectOutdatedLibs:
       type: boolean
       title: Detect outdated libraries

@@ -158,7 +158,7 @@ func TestBuildArgsOrderIsDeterministic(t *testing.T) {
 // forbiddenFlags read or write arbitrary paths, leak target data to third
 // parties, or belong to the adapter. No config value may produce them.
 var forbiddenFlags = []string{
-	"-o", "--output", "--state-file", "--baseline", "-W", "--mining-dict-word",
+	"-o", "--output", "--state-file", "--baseline", "--retest", "-W", "--mining-dict-word",
 	"--cookie-from-raw", "--out-of-scope-file", "--custom-blind-xss-payload",
 	"--blind-oob", "--blind-oob-secret", "--remote-wordlists", "--debug",
 	"--include-request", "--include-response", "--include-all", "--found-action",

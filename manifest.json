@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-31T03:56:51.7788356Z",
+  "generatedAt": "2026-12-31T17:10:44.3227614Z",
   "connectors": [
     {
       "name": "Acunetix",
@@ -356,8 +356,8 @@
     {
       "name": "Dalfox",
       "slug": "dalfox",
-      "version": "3.3.0",
-      "image": "ghcr.io/oasm-platform/connector-dalfox:3.3.0",
+      "version": "3.4.1",
+      "image": "ghcr.io/oasm-platform/connector-dalfox:3.4.1",
       "author": "oasm",
       "pricingTier": [
         "free"
@@ -408,7 +408,7 @@
         "additionalProperties": false,
         "properties": {
           "analyzeExternalJs": {
-            "description": "Also fetch same-origin \u003cscript src\u003e bundles for DOM-XSS analysis (dalfox --analyze-external-js).",
+            "description": "Run the DOM-XSS analysis on same-origin \u003cscript src\u003e bundles too (dalfox --analyze-external-js). Scripts that could handle a reflected value are fetched even when this is off.",
             "title": "Analyze external scripts",
             "type": "boolean"
           },
@@ -497,7 +497,7 @@
             "ui:placeholder": "/logout"
           },
           "followRedirects": {
-            "description": "Follow 3xx responses (dalfox -F).",
+            "description": "Follow every 3xx response (dalfox -F). A redirect to the same page on the same site is followed even when this is off.",
             "title": "Follow redirects",
             "type": "boolean"
           },
@@ -679,7 +679,7 @@
             "type": "integer"
           },
           "skipAstAnalysis": {
-            "description": "Skip the JavaScript AST source-to-sink pass (dalfox --skip-ast-analysis).",
+            "description": "Skip the JavaScript AST source-to-sink pass and do not fetch the page scripts (dalfox --skip-ast-analysis).",
             "title": "Skip DOM-XSS analysis",
             "type": "boolean"
           },

@@ -1,6 +1,6 @@
 # Dalfox Connector
 
-Runs [hahwul/dalfox](https://github.com/hahwul/dalfox) 3.3.0 (MIT) via the OASM Worker gRPC bridge. Dalfox analyses a URL's parameters, mines hidden ones, and tests them for cross-site scripting: reflected XSS confirmed on the parsed response DOM, DOM XSS from a JavaScript AST source-to-sink pass, stored and blind XSS, with WAF fingerprinting and bypass. It can also report outdated, known-vulnerable JavaScript libraries.
+Runs [hahwul/dalfox](https://github.com/hahwul/dalfox) 3.4.1 (MIT) via the OASM Worker gRPC bridge. Dalfox analyses a URL's parameters, mines hidden ones, and tests them for cross-site scripting: reflected XSS confirmed on the parsed response DOM, DOM XSS from a JavaScript AST source-to-sink pass, stored and blind XSS, with WAF fingerprinting and bypass. It can also report outdated, known-vulnerable JavaScript libraries.
 
 ## Requirements
 
@@ -31,7 +31,7 @@ Per-scan options come from the `OASM_CONFIG` JSON profile and map 1:1 onto the `
 
 Deliberately **not** configurable, and asserted absent from argv by `TestBuildArgsNeverEmitsForbiddenFlags`:
 
-- Flags that read or write container paths: `--output`, `--state-file`, `--baseline`, `--mining-dict-word`, `--cookie-from-raw`, `--out-of-scope-file`, `--custom-blind-xss-payload`, `--config`, `--input-type`, `-f` (the last three are adapter-owned). Custom payloads are accepted inline (`customPayloads`) and written to a file in the job's work dir.
+- Flags that read or write container paths: `--output`, `--state-file`, `--baseline`, `--retest`, `--mining-dict-word`, `--cookie-from-raw`, `--out-of-scope-file`, `--custom-blind-xss-payload`, `--config`, `--input-type`, `-f` (the last three are adapter-owned). Custom payloads are accepted inline (`customPayloads`) and written to a file in the job's work dir.
 - `--blind-oob`: it registers with the public interactsh mesh and sends it data about the target. Use `blindCallback` with your own listener instead.
 - `--include-request` / `--include-response`: they would put raw responses (and any session tokens in them) into persisted findings.
 - `--proxy`: the worker egress proxy is always used (see below).
@@ -40,7 +40,7 @@ Deliberately **not** configurable, and asserted absent from argv by `TestBuildAr
 
 ```yaml
 slug: dalfox
-image: ghcr.io/oasm-platform/connector-dalfox:3.3.0
+image: ghcr.io/oasm-platform/connector-dalfox:3.4.1
 inputs:
   target: https://example.com/search?q=a
 config:
@@ -54,9 +54,9 @@ config:
 ### Docker
 
 ```bash
-docker build -t ghcr.io/oasm-platform/connector-dalfox:3.3.0 -f vulnerabilities/dalfox/Dockerfile .
+docker build -t ghcr.io/oasm-platform/connector-dalfox:3.4.1 -f vulnerabilities/dalfox/Dockerfile .
 docker run --rm -e WORKER_GRPC_ADDR=worker:50051 -e EXECUTION_ID=job-1 \
-  ghcr.io/oasm-platform/connector-dalfox:3.3.0
+  ghcr.io/oasm-platform/connector-dalfox:3.4.1
 ```
 
 The image builds for `linux/amd64` and `linux/arm64` (`TARGETARCH` picks the matching tarball and checksum) and runs as uid 10001.
