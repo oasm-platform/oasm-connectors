@@ -122,6 +122,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	dnsxBin := envOr("DNSX_BIN", "dnsx")
 
 	sub := exec.CommandContext(runCtx, subBin, buildSubfinderArgs(target, os.Getenv("HTTPS_PROXY"), providerConfigPath, providerSources)...)
+	sub.Env = childEnv()
 	subOut, err := sub.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("subfinder: stdout pipe: %w", err)
@@ -130,6 +131,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	sub.Stderr = subErr
 
 	dnsx := exec.CommandContext(runCtx, dnsxBin, buildDnsxArgs(resolver)...)
+	dnsx.Env = childEnv()
 	dnsx.WaitDelay = 2 * time.Second // the stdin copier can block reading a silent subfinder
 	dnsx.Stdin = io.MultiReader(strings.NewReader(target+"\n"), subOut)
 	dnsxOut, err := dnsx.StdoutPipe()
@@ -295,6 +297,12 @@ func writeProviderConfig(ctx context.Context) (string, []string, func(), error) 
 // parseProviderField normalizes one config field into provider-config.yaml
 // values. Errors never include the supplied value, only the expected format.
 func parseProviderField(f providerKeyField, raw string) ([]string, error) {
+	// subfinder expands $NAME words when it reads the provider config, so a
+	// value with a $ might not reach the source as written. No provider's keys
+	// contain one.
+	if strings.Contains(raw, "$") {
+		return nil, errors.New("must not contain $")
+	}
 	tokens := splitCredentialTokens(raw)
 	switch f.format {
 	case formatAPIKeys:
@@ -405,6 +413,19 @@ func exitError(tool, target string, err error, tail string) error {
 		msg += ": " + tail
 	}
 	return fmt.Errorf("retryable: %s", msg)
+}
+
+// childEnvKeys are the only variables subfinder and dnsx get. The proxy reaches
+// subfinder as -proxy and dnsx only talks to the local forwarder, so neither
+// needs the proxy variables (of its sources only chaos reads them, and that
+// one stays off without a key). A var so tests can pass the fakes' own switches.
+var childEnvKeys = []string{"PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR", "TZ", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+
+func childEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		key, _, _ := strings.Cut(kv, "=")
+		return !slices.Contains(childEnvKeys, key)
+	})
 }
 
 func envOr(key, def string) string {

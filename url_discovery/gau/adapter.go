@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // gauHardTimeout bounds the whole gau process. It is a safety net for gau's
@@ -75,6 +76,7 @@ func (a GauAdapter) Execute(ctx context.Context, inputs map[string]any, out chan
 	stderr := connector.NewTailWriter(2048)
 
 	cmd := exec.CommandContext(runCtx, bin, buildGauArgs(target, cfg)...)
+	cmd.Env = env.Child()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("gau: stdout pipe: %w", err)

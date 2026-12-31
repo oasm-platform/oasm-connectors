@@ -13,6 +13,13 @@ import (
 // JSON record per resolved name. Shapes follow dnsx v1.2.3 output. FAKE_MODE
 // selects the scenario the adapter tests exercise.
 func main() {
+	if f := os.Getenv("FAKE_DNSX_ENV_FILE"); f != "" {
+		raw, _ := json.Marshal(os.Environ())
+		if err := os.WriteFile(f, raw, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "write env:", err)
+			os.Exit(1)
+		}
+	}
 	if f := os.Getenv("FAKE_DNSX_ARGS_FILE"); f != "" {
 		raw, _ := json.Marshal(os.Args[1:])
 		if err := os.WriteFile(f, raw, 0o644); err != nil {

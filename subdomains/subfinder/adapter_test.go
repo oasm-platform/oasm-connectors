@@ -27,6 +27,11 @@ var (
 	fakeBinOnce sync.Once
 )
 
+func init() {
+	childEnvKeys = append(childEnvKeys, "FAKE_MODE", "FAKE_SUBFINDER_ARGS_FILE", "FAKE_SUBFINDER_PC_DUMP", "FAKE_SUBFINDER_ENV_FILE",
+		"FAKE_DNSX_ARGS_FILE", "FAKE_DNSX_STDIN_FILE", "FAKE_DNSX_ENV_FILE")
+}
+
 // buildFakes compiles the fake subfinder/dnsx once per test run (os.MkdirTemp,
 // not t.TempDir, so the binaries outlive the first test) and points the adapter
 // at them.
@@ -434,6 +439,29 @@ func TestExecute_InvalidCompositeCredentialIsFatalAndNotEchoed(t *testing.T) {
 	}
 }
 
+// Provider values must reach their source as written, so $ is not accepted.
+func TestExecute_ProviderValueWithDollarIsFatalAndNotEchoed(t *testing.T) {
+	for field, value := range map[string]string{
+		"shodanApiKey":     "$topsecret",
+		"githubApiKey":     "good-key, a $topsecret",
+		"netlasApiKey":     `"$topsecret"`,
+		"fofaCredential":   "$topsecret:key",
+		"censysCredential": "pat:$topsecret",
+	} {
+		t.Run(field, func(t *testing.T) {
+			subArgs := filepath.Join(t.TempDir(), "sub.json")
+			t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
+			_, err := runWithConfig(t, "default", map[string]string{field: value})
+			if err == nil || !strings.HasPrefix(err.Error(), "fatal: subfinder: "+field+": ") || strings.Contains(err.Error(), "topsecret") {
+				t.Fatalf("want a fatal %s error without the value, got %v", field, err)
+			}
+			if _, statErr := os.Stat(subArgs); !os.IsNotExist(statErr) {
+				t.Error("subfinder must not start for a rejected value")
+			}
+		})
+	}
+}
+
 func TestExecute_BlankProviderFieldsUseDefaultPath(t *testing.T) {
 	subArgs := filepath.Join(t.TempDir(), "sub.json")
 	t.Setenv("FAKE_SUBFINDER_ARGS_FILE", subArgs)
@@ -681,5 +709,34 @@ func TestExecute_NegativeDNSAnswersAreSuccess(t *testing.T) {
 				t.Fatalf("want 0 findings and nil error, got %d, %v", len(fs), err)
 			}
 		})
+	}
+}
+
+func TestExecute_ChildEnvironmentIsMinimal(t *testing.T) {
+	dir := t.TempDir()
+	for _, k := range []string{"WORKER_TOKEN", "OASM_CONFIG", "INPUT_TARGET", "HTTPS_PROXY", "ALL_PROXY", "SOMETHING_ELSE"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("WORKER_TOKEN", "tok")
+	t.Setenv("SOMETHING_ELSE", "x")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	files := map[string]string{"subfinder": filepath.Join(dir, "sub.json"), "dnsx": filepath.Join(dir, "dnsx.json")}
+	t.Setenv("FAKE_SUBFINDER_ENV_FILE", files["subfinder"])
+	t.Setenv("FAKE_DNSX_ENV_FILE", files["dnsx"])
+	if _, err := run(t, "default"); err != nil {
+		t.Fatal(err)
+	}
+	for name, file := range files {
+		var keys []string
+		for _, kv := range readArgs(t, file) {
+			k, _, _ := strings.Cut(kv, "=")
+			keys = append(keys, k)
+			if !slices.Contains(childEnvKeys, k) {
+				t.Errorf("%s inherited %s", name, k)
+			}
+		}
+		if !slices.Contains(keys, "PATH") || !slices.Contains(keys, "HOME") {
+			t.Errorf("%s needs PATH and HOME, got %v", name, keys)
+		}
 	}
 }

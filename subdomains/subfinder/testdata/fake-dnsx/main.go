@@ -15,6 +15,13 @@ import (
 // fake-dnsx mimics `dnsx -json`: reads names from stdin and prints one JSON
 // record per resolvable name. Shapes copied from real dnsx v1.2.3 output.
 func main() {
+	if f := os.Getenv("FAKE_DNSX_ENV_FILE"); f != "" {
+		raw, _ := json.Marshal(os.Environ())
+		if err := os.WriteFile(f, raw, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "write env:", err)
+			os.Exit(1)
+		}
+	}
 	if f := os.Getenv("FAKE_DNSX_ARGS_FILE"); f != "" {
 		raw, _ := json.Marshal(os.Args[1:])
 		if err := os.WriteFile(f, raw, 0o644); err != nil {

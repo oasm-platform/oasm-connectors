@@ -8,6 +8,13 @@ import (
 
 // fake-subfinder mimics `subfinder -silent`: one name per line on stdout.
 func main() {
+	if f := os.Getenv("FAKE_SUBFINDER_ENV_FILE"); f != "" {
+		raw, _ := json.Marshal(os.Environ())
+		if err := os.WriteFile(f, raw, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "write env:", err)
+			os.Exit(1)
+		}
+	}
 	if f := os.Getenv("FAKE_SUBFINDER_ARGS_FILE"); f != "" {
 		raw, _ := json.Marshal(os.Args[1:])
 		if err := os.WriteFile(f, raw, 0o644); err != nil {

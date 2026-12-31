@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // itemRe matches the one stdout shape that carries a result, e.g.
@@ -85,6 +86,7 @@ func (a NiktoAdapter) Execute(ctx context.Context, inputs map[string]any, out ch
 	stderr := connector.NewTailWriter(2048)
 
 	cmd := exec.CommandContext(ctx, bin, buildNiktoArgs(target, cfg, configPath)...)
+	cmd.Env = env.Child()
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

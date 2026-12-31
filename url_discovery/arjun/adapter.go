@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // arjunHardTimeout bounds the whole Arjun process. Arjun exposes no global
@@ -116,6 +117,7 @@ func (a ArjunAdapter) Execute(ctx context.Context, inputs map[string]any, out ch
 	errTail.limit = 2048
 
 	cmd := exec.CommandContext(runCtx, bin, buildArjunArgs(base, outFile, cfg)...)
+	cmd.Env = env.Child()
 	cmd.Stdout = &outTail
 	cmd.Stderr = &errTail
 

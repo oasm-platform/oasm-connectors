@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // WpscanAdapter runs WPScan and streams normalised findings.
@@ -58,6 +59,7 @@ func (a WpscanAdapter) Execute(ctx context.Context, inputs map[string]any, out c
 
 	var stdout bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin, buildWpscanArgs(target, cfg)...)
+	cmd.Env = env.Child()
 	cmd.Stdout = &stdout
 	cmd.Stderr = stderr
 

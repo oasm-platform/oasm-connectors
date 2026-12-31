@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 	"github.com/oasm-platform/oasm-connectors/sdk/gitrepo"
 )
 
@@ -216,17 +217,15 @@ func buildArgs(cfg *trivyConfig, dir, reportPath, cacheDir string) ([]string, er
 	return append(args, dir), nil
 }
 
-// runTrivy runs the trivy binary (TRIVY_BIN, default "trivy") with env added
+// runTrivy runs the trivy binary (TRIVY_BIN, default "trivy") with extraEnv added
 // to the connector's environment.
-func runTrivy(ctx context.Context, args, env []string) (string, error) {
+func runTrivy(ctx context.Context, args, extraEnv []string) (string, error) {
 	bin := os.Getenv("TRIVY_BIN")
 	if bin == "" {
 		bin = "trivy"
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = append(env.Child(), extraEnv...)
 	// Trivy logs INFO lines before the fatal error; keep the tail, which is
 	// where the cause is.
 	stderr := connector.NewTailWriter(2048)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // dirsearchHardTimeout bounds the whole dirsearch process. dirsearch's
@@ -98,7 +99,7 @@ func (a DirsearchAdapter) Execute(ctx context.Context, inputs map[string]any, ou
 	errTail.limit = 2048
 
 	cmd := exec.CommandContext(runCtx, bin, buildDirsearchArgs(base, wordlist, outFile, cfg)...)
-	cmd.Env = withoutProxyEnv(os.Environ())
+	cmd.Env = withoutProxyEnv(env.Child())
 	cmd.Stdout = &outTail
 	cmd.Stderr = &errTail
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 	httphelper "github.com/oasm-platform/oasm-connectors/sdk/http"
 )
 
@@ -96,6 +97,7 @@ func (a *ZapAdapter) Execute(ctx context.Context, inputs map[string]any, out cha
 		args = append(args, zapProxyArgs(proxy)...)
 	}
 	cmd := exec.CommandContext(runCtx, bin, args...)
+	cmd.Env = env.Child()
 	cmd.Stderr = stderr
 	// ZAP is a shell script that spawns a JVM; kill the whole process group on
 	// cancel/timeout or the JVM survives the container's warm-pool reuse.
