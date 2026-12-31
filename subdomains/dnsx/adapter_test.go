@@ -313,3 +313,29 @@ func TestValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestExecute_ConnectorVariablesStayOutOfDnsx(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), "env.json")
+	t.Setenv("FAKE_DNSX_ENV_FILE", envFile)
+	t.Setenv("WORKER_TOKEN", "tok")
+	t.Setenv("OASM_CONFIG", "{}")
+	if _, err := run(t, "default", map[string]any{"target": "app.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env []string
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "WORKER_") || strings.HasPrefix(kv, "OASM_") {
+			t.Errorf("dnsx inherited %s", kv)
+		}
+	}
+	if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }) {
+		t.Error("PATH must stay")
+	}
+}

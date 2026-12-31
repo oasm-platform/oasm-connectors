@@ -14,6 +14,7 @@ import (
 
 	"github.com/oasm-platform/oasm-connectors/sdk/connector"
 	"github.com/oasm-platform/oasm-connectors/sdk/dnsforward"
+	"github.com/oasm-platform/oasm-connectors/sdk/env"
 )
 
 // hardTimeout bounds one resolution; the manifest's timeoutSeconds (360s) sits
@@ -69,6 +70,7 @@ func (Adapter) Execute(ctx context.Context, inputs map[string]any, out chan<- co
 	}
 
 	cmd := exec.CommandContext(runCtx, bin, buildDnsxArgs(resolver)...)
+	cmd.Env = env.Child()
 	cmd.Stdin = strings.NewReader(target + "\n")
 	cmd.WaitDelay = 2 * time.Second
 	stderr := connector.NewTailWriter(2048)
