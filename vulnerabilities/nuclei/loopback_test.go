@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -292,4 +295,65 @@ http:
 			t.Errorf("MatchedAt = %q, want prefix %q", findings[0].MatchedAt, want)
 		}
 	})
+}
+
+// writeManyTemplates writes more templates than nuclei needs errors (30) to
+// give up on a target.
+func writeManyTemplates(t *testing.T, dir string) {
+	t.Helper()
+	for i := range 200 {
+		writeTemplate(t, dir, fmt.Sprintf("t%d.yaml", i), fmt.Sprintf(`id: dead-%d
+info: {name: dead, author: t, severity: info}
+http:
+  - method: GET
+    path: ["{{BaseURL}}/%d"]
+    matchers: [{type: status, status: [200]}]
+`, i, i))
+	}
+}
+
+// nuclei stops sending http templates to a target that never answers. Nothing
+// was tested then, so the scan must fail instead of looking clean.
+func TestExecute_UnreachableTargetFails(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	target := srv.URL
+	srv.Close()
+
+	dir := t.TempDir()
+	setupLoopbackEnv(t, dir)
+	writeManyTemplates(t, dir)
+	err := (&NucleiAdapter{}).Execute(context.Background(), map[string]any{"target": target}, make(chan connector.Finding, 64))
+	if err == nil || !strings.Contains(err.Error(), "target marked unresponsive") {
+		t.Fatalf("want the unresponsive target, got %v", err)
+	}
+}
+
+// .nuclei-ignore keeps risky templates out of a default scan. A template the
+// user picked runs all the same.
+func TestExecute_IgnoreFileSparesPickedTemplates(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	dir := t.TempDir()
+	body := `{id: %s, info: {name: %[1]s, author: t, severity: info, tags: "%s"}, http: [{method: GET, path: ["{{BaseURL}}/%[1]s"], matchers: [{type: status, status: [404]}]}]}`
+	writeTemplate(t, dir, ".nuclei-ignore", "tags: [dos]\nfiles: [by-file.yaml]\n")
+	writeTemplate(t, dir, "by-tag.yaml", fmt.Sprintf(body, "by-tag", "dos"))
+	writeTemplate(t, dir, "by-file.yaml", fmt.Sprintf(body, "by-file", "weak"))
+	writeTemplate(t, dir, "plain.yaml", fmt.Sprintf(body, "plain", "x"))
+
+	for name, tc := range map[string]struct{ config, want string }{
+		"default scan": {`"severity":["info"]`, "plain"},
+		"by id":        {`"templateIds":["by-tag","by-file"]`, "by-file by-tag"},
+		"by tag":       {`"tags":["dos","weak"]`, "by-tag"},
+		"exclude tag":  {`"tags":["dos","x"],"excludeTags":["dos"]`, "plain"},
+		"custom":       {`"customTemplates":[{"content":` + strconv.Quote(fmt.Sprintf(body, "mine", "dos")) + `}]`, "mine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setupLoopbackEnv(t, dir)
+			t.Setenv("OASM_CONFIG", `{"interactsh":false,`+tc.config+`}`)
+			got := slices.Sorted(maps.Keys(scan(t, dir, srv.URL)))
+			if strings.Join(got, " ") != tc.want {
+				t.Errorf("ran %v, want %s", got, tc.want)
+			}
+		})
+	}
 }

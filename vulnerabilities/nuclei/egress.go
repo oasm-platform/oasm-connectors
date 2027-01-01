@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -15,12 +14,11 @@ import (
 	httphelper "github.com/oasm-platform/oasm-connectors/sdk/http"
 	"github.com/oasm-platform/oasm-connectors/sdk/socks5"
 	"github.com/projectdiscovery/fastdialer/fastdialer"
-	netproxy "golang.org/x/net/proxy"
 )
 
 // egressProxy returns the worker proxy to hand to nuclei: ALL_PROXY (SOCKS5),
 // else the HTTP one. nuclei tunnels network, ssl, dns, javascript and websocket
-// templates only over SOCKS; an HTTP proxy carries just the http ones.
+// templates only over SOCKS; an HTTP proxy carries just the http and ssl ones.
 // nuclei rejects the socks5h scheme.
 func egressProxy() (proxy string, socks bool, err error) {
 	raw := os.Getenv("ALL_PROXY")
@@ -35,43 +33,18 @@ func egressProxy() (proxy string, socks bool, err error) {
 	return u.String(), true, nil
 }
 
-// viaSOCKS dials everything through the SOCKS proxy but the proxy itself:
-// nuclei uses one dialer for both.
-type viaSOCKS struct {
-	proxyAddr string // ip:port
-	socks     netproxy.ContextDialer
-}
-
-func (d viaSOCKS) Dial(network, addr string) (net.Conn, error) {
-	if addr == d.proxyAddr {
-		return net.DialTimeout(network, addr, fastdialer.DefaultOptions.DialerTimeout)
-	}
-	// fastdialer gives up after the same time but leaves the dial running.
-	ctx, cancel := context.WithTimeout(context.Background(), fastdialer.DefaultOptions.DialerTimeout)
-	defer cancel()
-	return d.socks.DialContext(ctx, network, addr)
-}
-
-// socksDialer checks that the proxy accepts a session and returns the dialer and the
-// proxy URL with its host resolved: nuclei would ask the DNS forwarder, which
-// does not know internal names.
-func socksDialer(ctx context.Context, proxy string) (netproxy.Dialer, string, error) {
+// checkSOCKS checks that the proxy accepts a session and returns its URL with
+// the host resolved: nuclei would ask the DNS forwarder, which does not know
+// internal names.
+func checkSOCKS(ctx context.Context, proxy string) (string, error) {
 	u, err := url.Parse(proxy)
 	if err != nil {
-		return nil, "", errors.New("fatal: nuclei: ALL_PROXY must be a socks5 or socks5h proxy URL")
+		return "", errors.New("fatal: nuclei: ALL_PROXY must be a socks5 or socks5h proxy URL")
 	}
 	if u.Host, err = socks5.Check(ctx, proxy); err != nil {
-		return nil, "", fmt.Errorf("retryable: nuclei: worker proxy: %w", err)
+		return "", fmt.Errorf("retryable: nuclei: worker proxy: %w", err)
 	}
-	dialer, err := netproxy.FromURL(u, &net.Dialer{Timeout: fastdialer.DefaultOptions.DialerTimeout})
-	if err != nil {
-		return nil, "", fmt.Errorf("fatal: nuclei: worker proxy: %w", err)
-	}
-	socks, ok := dialer.(netproxy.ContextDialer)
-	if !ok {
-		return nil, "", errors.New("fatal: nuclei: the worker proxy's dialer has no DialContext")
-	}
-	return viaSOCKS{proxyAddr: u.Host, socks: socks}, u.String(), nil
+	return u.String(), nil
 }
 
 // dnsForwarder is started once and kept for the life of the process: nuclei
@@ -117,3 +90,10 @@ func targetIP(d *fastdialer.Dialer, host string) string {
 	}
 	return ""
 }
+
+// deadTargetErrors count towards giving up on a target, next to the refused
+// connections and timeouts nuclei counts itself. Without them a target that
+// goes away during the scan holds it until the job times out: nuclei lowers
+// its concurrency to 2 and sends every remaining template. The second and third
+// are what a SOCKS client reports.
+var deadTargetErrors = []string{"no route to host", "network unreachable", "general SOCKS server failure"}
