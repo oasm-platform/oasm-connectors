@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,7 +19,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/gobwas/ws"
 	"github.com/gobwas/ws/wsutil"
@@ -270,7 +268,7 @@ func TestExecute_AllProtocolsThroughSOCKS(t *testing.T) {
 		"javascript": portOf(t, serveTCP(t, echo("Active Internet connections"))),
 		"websocket":  portOf(t, socket.Listener.Addr().String()),
 	}
-	ports["ssl"] = ports["https"]
+	ports["ssl"], ports["tls"] = ports["https"], ports["https"]
 
 	bodies := map[string]string{
 		"https": `http:
@@ -295,6 +293,10 @@ func TestExecute_AllProtocolsThroughSOCKS(t *testing.T) {
   - host: ["{{Host}}:PORT"]
     inputs: [{data: "hello"}]
     matchers: [{type: word, words: ["oasm-tcp-marker"]}]`,
+		"tls": `tcp:
+  - host: ["tls://{{Host}}:PORT"]
+    inputs: [{data: "GET / HTTP/1.0\r\n\r\n"}]
+    matchers: [{type: word, words: ["oasm-http-marker"]}]`,
 		"ssl": `ssl:
   - address: "{{Host}}:PORT"
     matchers: [{type: dsl, dsl: ["contains(tls_version, 'tls')"]}]`,
@@ -467,18 +469,6 @@ http:
 // The proxy refuses the target; a listener on the target's real address counts
 // connections that arrive without the proxy.
 func TestExecute_RefusedTargetIsNotDialedDirectly(t *testing.T) {
-	const env = "DISABLE_ZTLS_FALLBACK" // read once, when the process starts
-	if os.Getenv(env) == "" {
-		if image, err := os.ReadFile("Dockerfile"); err != nil || !strings.Contains(string(image), "ENV "+env+"=true") {
-			t.Fatalf("the image does not set %s (%v)", env, err)
-		}
-		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
-		cmd.Env = append(os.Environ(), env+"=true")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
-		return
-	}
 	ln, err := net.Listen("tcp", scanIP+":0")
 	if err != nil {
 		t.Fatal(err)
@@ -502,7 +492,7 @@ func TestExecute_RefusedTargetIsNotDialedDirectly(t *testing.T) {
 	writeTemplate(t, dir, "n.yaml", `id: n
 info: {name: n, author: x, severity: info}
 tcp:
-  - host: ["{{Host}}:`+port+`"]
+  - host: ["{{Host}}:`+port+`", "tls://{{Host}}:`+port+`"]
     inputs: [{data: "hello"}]
     matchers: [{type: word, words: ["x"]}]
 `)
@@ -583,49 +573,27 @@ http:
 	}
 }
 
-// fastdialer stops waiting for a dial through the proxy but does not end it, so
-// a proxy that never answers would hold a goroutine and a socket for each.
-func TestSOCKSDialEndsWhenTheProxyDoesNotAnswer(t *testing.T) {
-	defer func(d time.Duration) { fastdialer.DefaultOptions.DialerTimeout = d }(fastdialer.DefaultOptions.DialerTimeout)
-	fastdialer.DefaultOptions.DialerTimeout = 200 * time.Millisecond
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	closed := make(chan struct{})
-	go func() {
-		for first := true; ; first = false {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				if first { // socksDialer's own check
-					_, _ = io.ReadFull(c, make([]byte, 3))
-					_, _ = c.Write([]byte{5, 0})
-					return
+// The proxy accepts the session but cannot reach the target.
+func TestExecute_TargetUnreachableBehindSOCKSFails(t *testing.T) {
+	for name, reply := range map[string]byte{"general failure": 1, "network unreachable": 3, "host unreachable": 4, "refused": 5} {
+		t.Run(name, func(t *testing.T) {
+			proxy := serveTCP(t, func(c net.Conn) {
+				buf := make([]byte, 300)
+				_, _ = io.ReadFull(c, buf[:2])
+				_, _ = io.ReadFull(c, buf[:buf[1]])
+				_, _ = c.Write([]byte{5, 0})
+				if _, err := c.Read(buf); err == nil {
+					_, _ = c.Write([]byte{5, reply, 0, 1, 0, 0, 0, 0, 0, 0})
 				}
-				_, _ = io.Copy(io.Discard, c) // silent until the client hangs up
-				close(closed)
-			}()
-		}
-	}()
-
-	dialer, _, err := socksDialer(context.Background(), "socks5://"+ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		if c, err := dialer.Dial("tcp", "192.0.2.1:80"); err == nil {
-			_ = c.Close()
-		}
-	}()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the dial still holds its connection")
+			})
+			dir := t.TempDir()
+			setupLoopbackEnv(t, dir)
+			t.Setenv("ALL_PROXY", "socks5h://"+proxy)
+			writeManyTemplates(t, dir)
+			err := (&NucleiAdapter{}).Execute(context.Background(), map[string]any{"target": "http://" + scanIP + ":81"}, make(chan connector.Finding, 64))
+			if err == nil || !strings.Contains(err.Error(), "target marked unresponsive") {
+				t.Fatalf("want the unresponsive target, got %v", err)
+			}
+		})
 	}
 }

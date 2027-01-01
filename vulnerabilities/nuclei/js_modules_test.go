@@ -63,7 +63,10 @@ func TestExecute_PostgresExecuteQuery(t *testing.T) {
 func oracleRefuse(info string) func(net.Conn) {
 	return func(c net.Conn) {
 		if _, err := c.Read(make([]byte, 1024)); err == nil {
-			_, _ = io.WriteString(c, "\x00\x67\x00\x00\x04\x00\x00\x00\x22\x00\x00\x5b"+info)
+			body := binary.BigEndian.AppendUint16([]byte{0x22, 0}, uint16(len(info)))
+			packet := binary.BigEndian.AppendUint16(nil, uint16(8+len(body)+len(info)))
+			packet = append(append(packet, 0, 0, 4, 0, 0, 0), body...)
+			_, _ = io.WriteString(c, string(packet)+info)
 		}
 	}
 }

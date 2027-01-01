@@ -314,7 +314,7 @@ Report code findings with the optional `Finding` fields `FilePath`, `LineStart`/
 
 ## Building and testing
 
-Prerequisites: Go 1.26+, [Task](https://taskfile.dev) 3.x, and Docker 20.10+ for building or running images (`buf`/`protoc` only when regenerating protobuf stubs).
+Prerequisites: Go 1.27.5+, [Task](https://taskfile.dev) 3.x, and Docker 20.10+ for building or running images (`buf`/`protoc` only when regenerating protobuf stubs).
 
 ```bash
 task test        # go test per module in Taskfile MODULES
