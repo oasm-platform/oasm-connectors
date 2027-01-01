@@ -424,3 +424,7 @@ require (
 replace github.com/oasm-platform/oasm-connectors/sdk => ../../sdk
 
 replace google.golang.org/genproto v0.0.0-20220706185917-7780775163c4 => google.golang.org/genproto v0.0.0-20260904194346-d0f1323225a4
+
+// Required by sops; grpc itself now has this package, which makes the import
+// ambiguous in the go.work build.
+exclude google.golang.org/grpc/stats/opentelemetry v0.0.0-20240907200651-3ffb98b2c93a
